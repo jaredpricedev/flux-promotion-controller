@@ -128,16 +128,18 @@ The integration test starts a disposable Kubernetes API server and etcd, loads t
 
 ### Interactive two-cluster lab
 
-Run `make lab` for a [guided dev2 → dev1 lab](test/e2e/LAB.md). Use the same tools as the automated test below, with Python 3.11 or newer. At the prompt, try `manual`, `watch`, then `approve` when the candidate qualifies. Try `fail` to see a partial release and rollback. Type `help` for the command list. Exiting removes both temporary clusters.
+Run `make lab` for a [guided dev2 → dev1 lab](test/e2e/LAB.md). Use the tools listed below with Python 3.11 or newer. Open the Relay Coffee URL printed by the script. Select east or west and try a test checkout. Each receipt shows the version baked into the running container and the pod that answered.
+
+At the prompt, run `manual`, then `approve` once the candidate qualifies. Once both dev1 regions verify, run `fail` to watch a partial rollout and rollback. Use `order dev1 east` for a receipt in the terminal or `k9s dev1` to inspect pods if K9s is installed. Type `help` for all commands. Exiting stops the web server and removes both temporary clusters.
 
 ### Two-cluster test
 
 Run `make e2e` with a local Docker daemon capable of running kind, an IPv4 kind network, Bash, kind, kubectl, the Flux CLI, Helm 3 and Python 3. The [test](test/e2e/kind.sh) builds this checkout and creates two temporary kind clusters with separate kubeconfigs. It installs the Flux source, Kustomize and Helm controllers on each. The promotion controller runs on dev1 with the chart's RBAC and a short-lived read-only dev2 credential. The test registry uses plain HTTP on the kind network and a random loopback port.
 
-The [scenario](test/e2e/scenario.py) publishes separate OCI builds with synthetic Git revisions. East and west are namespaces on each management cluster. Each Helm release renders a ConfigMap recording the build, environment and region. The test covers three cases.
+The [scenario](test/e2e/scenario.py) publishes separate OCI builds with synthetic Git revisions. East and west are namespaces on each management cluster. Each Helm release deploys a checkout service with an HTTP readiness probe. The test checks the Flux resources, the version returned by each service and sample order receipts in three cases.
 
 1. Moving the dev1 tag alone leaves both dev1 releases on the initial digest.
 2. A matching dev2 revision starts a 45-second soak. Dev1 then deploys its own digest and verifies both releases.
 3. A deliberate Helm rendering error in dev1 west triggers a timeout. Both regions must return to the previous build, and the failed digest must be blocked from automatic retry.
 
-The script removes its clusters, registry, temporary credentials and test image on exit. It does not exercise remote workload clusters, application traffic or registry retention.
+The script removes its clusters, registry, temporary credentials and test images on exit. Remote workload clusters and production registry retention remain outside the scope of this test.

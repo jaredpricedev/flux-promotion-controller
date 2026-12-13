@@ -4,17 +4,29 @@ You operate the payments release. Each build produces two OCI artifacts from one
 
 ## Open the controls
 
-- In a provisioned playground, run `lab shell`. For a second view, run `lab watch` in another terminal. A single command also works, for example `lab history`.
-- In a fresh checkout, run `make lab` with Docker, kind, kubectl, Flux CLI, Helm 3, Bash and Python 3.11 or newer. Both kind clusters and the registry are temporary. Exiting this local prompt tears them down. The default kubeconfig is left alone.
+- In the hosted playground, open the private Relay Coffee link and run `lab shell` in the terminal. For a second view, run `lab watch` in another terminal. A single command also works, for example `lab history` or `lab guide`.
+- In a fresh checkout, run `make lab` with Docker, kind, kubectl, Flux CLI, Helm 3, Bash and Python 3.11 or newer. Open the loopback URL printed next to **Relay Coffee**. Exiting this local prompt stops the web server and removes the two temporary kind clusters and registry. The default kubeconfig is left alone.
 
 Use the commands below at the **lab >** prompt. Use `watch` to follow a change, then Ctrl+C to return. Run `status` for one snapshot, `help` for commands and `exit` to leave. In the hosted playground, leaving the prompt keeps your lab running until the session expires.
+
+## Try the running app
+
+Relay Coffee shows the version served by each of the four Kubernetes Services. Pick **east** in dev1, select a drink and click **Test checkout**. The pod calculates the total and sends back a receipt with its version, environment, region and pod name. No payment details are needed and no money changes hands. Try the same request in dev2. Keep the page open to watch the live version and release activity update every few seconds. Each receipt records the version at order time.
+
+In the terminal, try `order dev1 east` and `order dev2 west`. To find the receipt in the pod log, run `dev1 logs deployment/payments -n cluster-east --tail=5` before the pod is replaced.
+
+### Watch with K9s
+
+In separate hosted terminal tabs, run `k9s-dev2` and `k9s-dev1`. From the lab prompt, use `k9s dev2` or `k9s dev1` with K9s installed. Both open the pods view across all namespaces. Check the context in the header, filter with `/payments` and press Enter. Select a pod and press `l` to see orders. Press Esc to return.
+
+Use `:deploy` for the running images, `:helmreleases` for regional upgrades and `:ocirepositories` for Flux sources. On dev1, try `:ppol` for the policy and `:promos` for individual attempts. Press Enter after each resource command. Use `:quit` to exit.
 
 ## First promotion
 
 1. Run `status`. Note the live pin, the environment builds and the policy mode. If you already see **AwaitingApproval**, skip to step 3.
 2. Run `manual`, then `watch`. The dev2 regions must both become healthy. After a 45-second soak the policy enters **AwaitingApproval**. Dev1 is still on the old pin.
 3. Run `wrong`. Wait at least one 15-second poll. The dev2 digest cannot approve the dev1 build, even with the same revision. Check `status`.
-4. Review the full candidate digest, run `approve`, then `watch`. Expect **Verifying**, then **Verified** or **Current**. The live pin should equal the dev1 candidate. Both dev1 regions should show the same build as dev2.
+4. Review the full candidate digest, run `approve`, then `watch`. Expect **Verifying**, then **Verified** or **Current**. The live pin should equal the dev1 candidate. Place a new order in dev1 east. Both dev1 regions should now serve the same version as dev2.
 5. Run `history`. Compare `sourceDigest` (dev2), `digest` (dev1) and `previousDigest` (rollback). The history retains the result after the policy moves on.
 
 ## Test the gates
@@ -37,9 +49,9 @@ Start a new case when no promotion is active. New builds get unique IDs so cases
 
 Run `fail`, then `watch`. This publishes a healthy dev2 build and a dev1 build with a deliberate Helm template error only in west. Look for these results.
 
-1. **Verifying**. Dev1 east advances. West reports **UpgradeFailed** and retains the previous rendered build.
+1. **Verifying**. Dev1 east advances. West reports **UpgradeFailed** and keeps serving the previous version. Place a test order in each dev1 region to see the split.
 2. **Restart recovery**. During verification, run `restart`. Compare `history` and `dev1 get promotions -o yaml` before and after. The same attempt, start time and rollback target survive the leadership change.
-3. **Timeout and rollback**. After about two minutes the controller restores the previous digest. Both regions must be healthy there for 15 seconds before **RolledBack**.
+3. **Timeout and rollback**. About two minutes after verification starts, the controller restores the previous digest. Watch dev1 east return to the old version. Both regions must be healthy there for 15 seconds before **RolledBack**. Try another checkout in east and compare its receipt with dev2, which keeps the new version.
 4. **Retry suppression**. Leave the failed tag in place for another soak. Expect **Blocked** and a single record for the failed digest. Run `auto` to recover with a new digest.
 5. **Moving tag during verification**. On a separate `fail` run, use `retag` during **Verifying**. The candidate changes while the in-flight attempt keeps its own rollback target. After rollback expect **Waiting** because dev2 and the new candidate differ.
 
@@ -56,7 +68,7 @@ dev1 get ocirepositories
 dev2 get kustomizations
 dev2 get helmreleases -A
 dev1 describe helmrelease payments -n cluster-west
-dev1 get configmap payments-runtime -n cluster-east -o yaml
+dev1 get deployments,pods,services -n cluster-east -o wide
 dev1 get leases
 ```
 
@@ -92,4 +104,6 @@ From a checkout with Go 1.27, run `go test -v ./internal/controller -skip '^Test
 
 ## What this demonstrates
 
-The source, Kustomize, Helm and promotion controllers reconcile real Kubernetes resources. Each Helm release renders a ConfigMap showing the deployed environment, region and build. East and west represent namespaces on each management cluster. Application traffic, pod health probes, separate downstream clusters and production registry retention are outside this lab. The registry uses plain HTTP on the isolated kind network. Keep its credentials and kubeconfigs inside the lab.
+The lab builds one checkout image per version and loads it into both kind clusters. Each image has its own version file. The controller pins the digest of the dev1 OCI configuration bundle. Flux applies the bundle and Helm deploys the selected image behind a Service with HTTP readiness checks. East and west are namespaces in each cluster.
+
+The browser sends test orders through the lab server to fixed Kubernetes Service paths. Promotion and rollback decisions stay with the controller. The activity feed is temporary. Use `history` to see the controller's records. The registry uses plain HTTP on the isolated kind network. Keep the web server private and the kubeconfigs inside the lab.

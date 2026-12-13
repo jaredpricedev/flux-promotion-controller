@@ -1,8 +1,8 @@
 """Interactive exercises on the disposable pair provisioned by kind.sh."""
 
 import json
-import secrets
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -17,7 +17,9 @@ WEST = "payments-dev2-west"
 PENDING = Path("mismatch.json")
 HELP = """Run lab <command> or use the command name at the lab prompt.
 
-  status      Current policy, OCI digests and regional Helm results
+  status      Current policy, OCI digests and live HTTP versions
+  order dev1 east   Send a sample checkout to dev1 or dev2, east or west
+  k9s dev1          Open K9s for dev1 or dev2 if installed
   watch       Refresh every four seconds. Ctrl+C stops watching
   history     Promotion decisions, exact pins and rollback targets
   events      Kubernetes events for this policy
@@ -92,18 +94,19 @@ def board():
     west = s.get(2, "kustomization", WEST)
     if west["spec"].get("suspend"):
         print("Dev2 west is suspended. Use resume to restart the health check.")
-    print("\nEnvironment         Rendered build       Helm release")
+    print("\nEnvironment         Serving version      Helm release")
     for cluster in (2, 1):
         for region in s.regions:
             ns = "cluster-" + region
             hr = s.get(cluster, "helmrelease", "payments", ns)
             conditions = hr.get("status", {}).get("conditions", [])
             ready = next((c for c in conditions if c["type"] == "Ready"), {})
-            cm = s.get(cluster, "cm", "payments-runtime", ns)
+            try:
+                version = s.payments(cluster, region)["version"]
+            except (RuntimeError, ValueError, KeyError):
+                version = "Unavailable"
             label = f"dev{cluster} {region}"
-            print(
-                f"{label:19} {cm['data']['build']:20} {ready.get('status', '?')}  {ready.get('reason', '')}"
-            )
+            print(f"{label:19} {version:20} {ready.get('status', '?')}  {ready.get('reason', '')}")
     if phase == "AwaitingApproval":
         print("\nReview dev1 candidate", st.get("candidateDigest"))
         approved = spec.get("approvedDigest")
@@ -190,12 +193,26 @@ def publish(cluster, build, broken=False, invalid=False):
     return digest
 
 
+def next_version():
+    # Reserve each label once, even when two terminals start a build.
+    versions = Path("versions")
+    versions.mkdir(exist_ok=True)
+    serial = len(list(versions.iterdir())) + 1
+    while True:
+        label = f"v1.0.{serial}"
+        try:
+            (versions / label).mkdir()
+            return label
+        except FileExistsError:
+            serial += 1
+
+
 def stage(case):
     # Disable automatic writes before publishing. Do not enable the selected
     # mode until Flux has seen this candidate, even if the old pair qualified.
     patch_policy("observe")
     pause(case == "gate")
-    build = "run-" + secrets.token_hex(4)
+    build = next_version()
     PENDING.unlink(missing_ok=True)
     digest = publish(1, build, broken=case == "fail", invalid=case == "invalid")
     if case == "mismatch":
@@ -261,7 +278,21 @@ def permissions():
 
 def dispatch(args):
     cmd, *rest = args or ["help"]
-    if cmd in ("dev1", "dev2"):
+    if cmd == "order" and len(rest) == 2 and rest[0] in ("dev1", "dev2") and rest[1] in s.regions:
+        print(
+            json.dumps(
+                s.payments(int(rest[0][-1]), rest[1], {"item": "Flat white", "count": 1}), indent=2
+            )
+        )
+    elif cmd == "k9s" and rest in (["dev1"], ["dev2"]):
+        if not shutil.which("k9s"):
+            raise RuntimeError("Install K9s in the environment running the lab first.")
+        config = str(s.run / rest[0] / "config")
+        context = s.kubectl(int(rest[0][-1]), "config", "current-context")
+        subprocess.run(
+            ["k9s", "--kubeconfig", config, "--context", context, "-A", "-c", "pods"], check=False
+        )
+    elif cmd in ("dev1", "dev2"):
         print(s.kubectl(int(cmd[-1]), *rest))
     elif cmd == "mode" and len(rest) == 1 and rest[0] in MODES:
         patch_policy(rest[0])
@@ -310,7 +341,7 @@ def dispatch(args):
     elif cmd == "retag":
         if policy().get("status", {}).get("phase") != "Verifying":
             raise RuntimeError("Use retag during Verifying, for example during fail.")
-        publish(1, "next-" + secrets.token_hex(4))
+        publish(1, next_version())
     elif cmd == "guide":
         print(GUIDE.read_text())
     elif cmd in ("help", "-h", "--help"):

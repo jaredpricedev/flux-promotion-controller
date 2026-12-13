@@ -3,6 +3,8 @@
 import hashlib
 import json
 import os
+import re
+import shutil
 import subprocess as sp
 import time
 from pathlib import Path
@@ -69,7 +71,53 @@ def revision(build):
     return "main@sha1:" + hashlib.sha1(("git:payments/" + build).encode()).hexdigest()
 
 
+APP_DIR = Path(__file__).with_name("app")
+CHART_VERSION = "1.1.1"
+IMAGE = f"payments-web-{write.split(':')[-1]}"
+
+
+def load_app(build):
+    # One image for both environments. Only the Flux bundles vary by environment.
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,62}", build):
+        raise ValueError("Invalid payments version")
+    marker = run / "loaded" / IMAGE / build
+    if marker.is_file():
+        return
+    image = f"{IMAGE}:{build}"
+    log("Building", image)
+    command("docker", "build", "--build-arg", f"VERSION={build}", "-t", image, str(APP_DIR))
+    for cluster in (1, 2):
+        context = kubectl(cluster, "config", "current-context")
+        if not context.startswith("kind-"):
+            raise RuntimeError(f"Expected a kind lab context, got {context}")
+        command("kind", "load", "docker-image", image, "--name", context[5:])
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.touch()
+
+
+def payments(cluster, region, order=None):
+    # The fixed Service proxy path keeps the Kubernetes API off the browser.
+    if cluster not in (1, 2) or region not in regions:
+        raise ValueError("Unknown region")
+    path = f"/api/v1/namespaces/cluster-{region}/services/payments:8080/proxy/"
+    if order is not None:
+        result = kubectl(
+            cluster,
+            "create",
+            "--raw",
+            path + "orders",
+            "-f",
+            "-",
+            "--request-timeout=4s",
+            data=json.dumps(order),
+        )
+    else:
+        result = kubectl(cluster, "get", "--raw", path + "version", "--request-timeout=4s")
+    return json.loads(result)
+
+
 def push(cluster, build, fail=False, *, annotation=None):
+    load_app(build)
     name = "dev" + str(cluster)
     directory = run / "artifacts" / (name + "-" + build + ("-broken" if fail else ""))
     for region in regions:
@@ -134,31 +182,32 @@ def repository(name, tag, digest=None, chart=False):
     )
 
 
-def bootstrap(mode="Automatic"):
-    chart = run / "chart"
+def publish_chart():
+    chart = run / f"chart-{CHART_VERSION}"
     (chart / "templates").mkdir(parents=True, exist_ok=True)
-    (chart / "Chart.yaml").write_text("apiVersion: v2\nname: payments-chart\nversion: 1.0.0\n")
-    template = chart / "templates" / "configmap.yaml"
-    template.write_text("""{{ if .Values.broken }}{{ fail "deliberate west failure" }}{{ end }}
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: payments-runtime
-data:
-  environment: {{ .Values.environment | quote }}
-  build: {{ .Values.build | quote }}
-  region: {{ .Values.region | quote }}
-""")
+    (chart / "Chart.yaml").write_text(
+        f"apiVersion: v2\nname: payments-chart\nversion: {CHART_VERSION}\n"
+    )
+    (chart / "values.yaml").write_text(f"imageRepository: {IMAGE}\n")
+    shutil.copyfile(APP_DIR / "resources.yaml", chart / "templates" / "payments.yaml")
     command("helm", "package", str(chart))
     command(
-        "helm", "push", "payments-chart-1.0.0.tgz", "oci://" + write + "/" + prefix, "--plain-http"
+        "helm",
+        "push",
+        f"payments-chart-{CHART_VERSION}.tgz",
+        "oci://" + write + "/" + prefix,
+        "--plain-http",
     )
+
+
+def bootstrap(mode="Automatic"):
+    publish_chart()
     old = push(1, "initial")
     push(2, "initial")
     for cluster in (2, 1):
         name = "dev" + str(cluster)
         resources = [
-            repository("payments-chart", "1.0.0", chart=True),
+            repository("payments-chart", CHART_VERSION, chart=True),
             repository(app + name, "2.0.0-" + name, old if cluster == 1 else None),
         ]
         if cluster == 1:
@@ -241,10 +290,25 @@ def verify(cluster, build, locations=regions):
         expected = {"environment": f"dev{cluster}", "build": build, "region": region}
         current = ready.get("observedGeneration") == hr["metadata"]["generation"]
         healthy = current and ready.get("status") == "True"
-        return cm == expected and healthy, str(cm) + " Ready=" + ready.get("status", "?")
+        live = payments(cluster, region)
+        ok = (
+            cm == expected
+            and healthy
+            and live["version"] == build
+            and live["region"] == region
+            and live["environment"] == f"dev{cluster}"
+        )
+        return (
+            ok,
+            f"HTTP version={live['version']} pod={live['pod']} Ready={ready.get('status', '?')}",
+        )
 
     for region in locations:
         wait_for(f"dev{cluster} {region}", lambda r=region: check(r))
+        receipt = payments(cluster, region, {"item": "Flat white", "count": 2})
+        assert receipt["version"] == build and receipt["cents"] == 900, receipt
+        assert receipt["region"] == region and receipt["environment"] == f"dev{cluster}", receipt
+        log("Checkout", receipt["receipt"], receipt["pod"], receipt["version"])
 
 
 def check_promotion(digest, phase, previous, backup):
@@ -310,6 +374,9 @@ def run_tests():
 
     wait_for("intentional Helm error", broken)
     verify(1, "release2", ["east"])
+    assert payments(1, "west")["version"] == "release1", (
+        "failed region should keep serving the prior version"
+    )
     check_promotion(bad, "RolledBack", good, second)
     assert_pin(good)
     verify(1, "release1")

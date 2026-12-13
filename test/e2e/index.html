@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Relay Coffee · Live checkouts</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}
+:root{--ink:#192f29;--muted:#5a6b65;--line:#dce2dc;--paper:#f7f7f1;--fern:#146451;--mono:ui-monospace,"SFMono-Regular",Consolas,"Liberation Mono",monospace}
+body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.45 system-ui,sans-serif}
+button,select{font:inherit;cursor:pointer;color:inherit}button{border:0}button:disabled{cursor:default;opacity:.55}button:focus-visible,select:focus-visible{outline:3px solid #208468;outline-offset:3px}
+header{border-bottom:1px solid var(--line);background:#fffffbc9}
+.wrap{width:min(1088px,92%);margin:auto}
+nav,.row,.spread,.brand,.live,.zone,.counter,.order,.statement{display:flex;align-items:center}
+nav,.spread,.statement,.zone{justify-content:space-between}nav{min-height:71px}
+.brand{gap:11px;font-weight:740;letter-spacing:-.8px;font-size:21px}
+.mark{background:#184638;color:#fff5cf;border-radius:12px;width:39px;padding:6px}
+.live{gap:9px;color:var(--muted);font-size:13px}
+.dot{display:inline-block;background:#199765;width:8px;height:8px;border-radius:50%;box-shadow:0 0 0 4px #dcf4e6}
+.dim .dot{background:#a35331;box-shadow:0 0 0 4px #fceada}
+main{padding:25px 0 45px}
+h1,h2,p{margin:0}h1{font:normal clamp(36px,5vw,54px)/1.13 Georgia,'Liberation Serif',serif;letter-spacing:-2px}
+h1+p{color:var(--muted);margin:8px 0 23px}
+#phaseLine{flex-wrap:wrap;gap:10px 24px;padding:14px 20px;border:1px solid var(--line);border-radius:14px;background:#fff}
+#phase{font-weight:680}#mode{color:var(--muted);margin-right:14px;border-right:1px solid var(--line);padding-right:14px}
+#info{max-width:100%;font-size:14px;color:var(--muted);overflow-wrap:anywhere}
+code{font:13px var(--mono);border-radius:5px;background:#f1f3ed;padding:4px 7px;color:#26493b;white-space:nowrap}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;margin:20px 0 26px}
+.card{background:#fff;border:1px solid #d8dfd8;border-radius:21px;overflow:hidden;box-shadow:0 4px 6px #192f2904;--tint:#d3e9dc;--soft:#edf7f0;--accent:#195844;--dark:#153d31}
+.card:last-child{--tint:#f5dec1;--soft:#fff6e9;--accent:#934725;--dark:#793d22}
+.card-head{padding:28px 25px;position:relative;background:var(--tint);color:var(--dark);isolation:isolate;overflow:hidden}
+.card-head:before{content:"";position:absolute;right:8%;bottom:-63%;background:#ffffff45;width:190px;height:190px;border-radius:50%;z-index:-2}
+.art{position:absolute;width:203px;height:100%;bottom:0;right:3%;z-index:-1}
+.role{font-size:11px;letter-spacing:2px;text-transform:uppercase;font-weight:760}
+h2.env{font-size:36px;line-height:1.18;letter-spacing:-1.7px;margin-top:3px}
+.card-body{padding:20px 22px 21px}
+.legend span:first-child,.legend span:last-child{width:66px}.legend span:last-child{text-align:right}.legend{color:var(--muted);font-size:11px;letter-spacing:1.4px;font-weight:710;text-transform:uppercase;padding-bottom:11px}
+.zone{width:100%;background:#fff;border:1px solid var(--line);padding:12px 13px;margin-bottom:8px;border-radius:11px;gap:9px;transition:background .2s}
+.zone:hover{border-color:var(--accent)}
+.zone[aria-pressed=true]{border:1.5px solid var(--accent);padding:11.5px 12.5px;background:var(--soft);box-shadow:inset 0 0 0 .5px var(--accent)}
+.zone b{display:flex;align-items:center;gap:9px;text-transform:capitalize;font-weight:620;font-size:14px;min-width:60px}
+.zone b:before{content:"";width:12px;height:12px;border-radius:50%;border:1px solid #92a399;background:white}
+.zone[aria-pressed=true] b:before{background:var(--accent);border-color:var(--accent);box-shadow:inset 0 0 0 3px white}
+.version{font:700 18px var(--mono);letter-spacing:-.5px;word-break:break-word}
+.health{color:#13684d;font-size:12px;font-weight:630;display:flex;align-items:center;gap:6px}
+.health:before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.error{color:#ad3e22}
+.pod{font-size:12px;color:var(--muted);font-family:var(--mono);overflow-wrap:anywhere;margin:12px 0 18px}
+hr{border:0;border-top:1px solid #e7ebe5;margin:0 0 14px}
+.order{gap:9px;margin-bottom:12px}
+select,.counter{height:43px;border:1px solid #d4dad5;background:#fff;border-radius:10px;font-size:14px;font-weight:550}
+select{flex:1;padding:0 11px;min-width:0}
+.counter button{background:none;font-size:20px;width:35px;height:100%}
+.counter output{min-width:25px;text-align:center}
+.pay{width:100%;border-radius:10px;background:var(--dark);color:white;height:45px;padding:0 15px;font-size:15px;font-weight:620}
+.pay:hover{filter:brightness(1.18)}
+.receipt:not(:empty){margin-top:13px;padding:12px;background:var(--soft);border-radius:9px;white-space:pre-line;overflow-wrap:anywhere;font:13px/1.6 var(--mono)}
+.ledger h2{font-size:20px;letter-spacing:-.5px}
+.ledger small{font-size:12px;color:var(--muted)}
+#changes{padding:0;margin:10px 0 0;list-style:none;font-size:14px}
+#changes li{display:flex;align-items:baseline;gap:14px;border-top:1px solid var(--line);padding:12px 0}
+#changes li:before{content:"";display:block;width:7px;height:7px;border-radius:50%;background:#669685;flex:none}
+#changes time{color:var(--muted);font:12px var(--mono)}
+#changes b{min-width:100px;font-weight:630}
+#changes span{overflow-wrap:anywhere}
+footer{color:var(--muted);font-size:12px;margin-top:12px}
+@keyframes flash{from{background:#fff09b}to{background:transparent}}
+.changed{animation:flash 3s ease}
+@media(max-width:900px){.card-body{padding:16px 14px}.version{font-size:15px}.art{right:1%;width:170px}.zone{flex-wrap:wrap}}
+@media(max-width:740px){.pair{grid-template-columns:1fr;gap:15px}.card-head{padding:17px 20px}.art{width:158px;height:100%}.card-body{padding:16px}.brand{font-size:18px}.live{font-size:11px}.version{font-size:17px}main{padding-top:22px}#phaseLine{padding:13px 14px}#changes li{flex-wrap:wrap;gap:7px 13px}#changes li span{flex-basis:100%}nav{min-height:62px}}
+@media(prefers-reduced-motion:reduce){.changed{animation:none}}
+</style>
+</head>
+<body>
+<header><nav class="wrap">
+ <div class="brand"><svg class="mark" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><path d="M4 12h19v5a9 9 0 0 1-9 9h-1a9 9 0 0 1-9-9zM23 13h2a4 4 0 0 1 0 8h-3M4 28h22M10 8c-3-3 2-3 0-6M16 8c-3-3 2-3 0-6"/></svg>Relay Coffee</div>
+ <div class="live dim"><i class="dot"></i><span id="connection">Connecting</span></div>
+</nav></header>
+<main class="wrap">
+<h1>Live checkouts</h1>
+<p>Compare the running versions. Pick a region and place a test order to see which pod serves it.</p>
+<div id="phaseLine" class="spread" aria-live="polite"><div><span id="mode">Flux</span><span id="phase">Reading policy…</span></div><div id="info"></div></div>
+<div class="pair"></div>
+<section class="ledger"><div class="spread"><h2>Release activity</h2><small>Latest changes · UTC</small></div><ul id="changes"></ul></section>
+<footer>Test orders only. No money changes hands. Versions come from the running app containers.</footer>
+</main>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<defs>
+<symbol id="mug" viewBox="0 0 220 143">
+<ellipse fill="#193627" opacity=".13" cx="105" cy="125" rx="91" ry="10"/>
+<g stroke="#25483b" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round">
+<path fill="#fff4d6" d="M20 105h156q-9 22-78 22t-78-22Z"/>
+<ellipse cx="98" cy="104" rx="78" ry="14" fill="#fff7e3"/>
+<ellipse cx="98" cy="104" rx="51" ry="8" fill="#b8d2be" stroke-width="1.5"/>
+<path d="M140 56c42-27 48 37-4 36" stroke-width="15" fill="none"/>
+<path d="M140 56c42-27 48 37-4 36" stroke="#faf0d0" stroke-width="10" fill="none"/>
+<path fill="#fff9ea" d="M46 51q1 47 37 55h29q33-8 36-55Z"/>
+<path d="M50 60q15 38 57 43l-23 1Q56 94 50 60" fill="#dee6cd" stroke="none"/>
+<ellipse fill="#fff3d8" cx="97" cy="51" rx="51" ry="16"/>
+<ellipse fill="#b66836" cx="97" cy="54" rx="44" ry="11" stroke-width="1.6"/>
+<path d="M70 54q-2-9 21-4 15-8 34-1t-30 13Q78 60 70 54" fill="#f5d59b" stroke="none"/>
+<path d="M77 51q4 8 17 5 9-5 23-4M89 48q14 13 26 8" fill="none" stroke="#fff2cc" stroke-width="3"/>
+<path d="M77 29q-9-6 1-13 5-4 1-8M99 26q-9-7 0-13M117 29q-6-5 0-11" fill="none" stroke-width="2.4"/>
+<path d="M101 86c9-15 16-2 10 3l-10 7-10-8c-6-7 5-15 10-2Z" fill="#eb8052" stroke-width="1.5"/>
+<g fill="#be7943" stroke-width="2"><ellipse cx="174" cy="114" rx="7" ry="12" transform="rotate(47 174 114)"/><path d="M166 122q2-9 15-16" fill="none"/><ellipse cx="192" cy="121" rx="6" ry="10" transform="rotate(-21 192 121)"/><path d="M189 112q7 5 6 18" fill="none"/></g>
+<path d="M25 51v14m-7-7h14m135-35v13m-7-6h14" fill="none" stroke-width="2"/>
+</g></symbol>
+<symbol id="glass" viewBox="0 0 220 143">
+<ellipse fill="#592b16" opacity=".14" cx="117" cy="126" rx="80" ry="10"/>
+<g stroke="#58351f" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round">
+<path d="M69 42h89l-14 79q-2 9-59 4Z" fill="#fff6dd"/>
+<path fill="#e9b070" d="M76 55h75l-11 64q-17 6-51 1Z" stroke="none"/>
+<path d="M76 56h75l-7 37q-23-18-30 2Q90 80 81 86Z" fill="#8d4826" stroke="none"/>
+<ellipse cx="113" cy="43" rx="45" ry="13" fill="#fff3d3"/>
+<ellipse cx="113" cy="48" rx="39" ry="9" fill="#824325"/>
+<path d="M123 52 143 7q5-3 8 3l-19 44" fill="#6d9e81"/>
+<g fill="#ffedc4" stroke-width="1.8">
+<rect x="81" y="41" width="21" height="15" rx="4" transform="rotate(14 92 48)"/>
+<rect x="102" y="33" width="23" height="18" rx="5" transform="rotate(-21 113 42)"/>
+<rect x="110" y="48" width="19" height="13" rx="4" transform="rotate(14 119 54)"/>
+<path d="m85 62 20 6-6 16-12-4Z" opacity=".55"/>
+</g>
+<path d="m78 60 8 46" stroke="#fffcf4" stroke-width="4"/>
+<circle cx="117" cy="85" r="21" fill="#fff5db"/>
+<path d="M116 83c-11-13-17 0-10 5l11 8 11-9c6-7-5-17-12-4Z" fill="#508267" stroke-width="1.5"/>
+<path d="M44 103q-8-28-30-28 4 25 30 28ZM46 104q4-26 23-28-2 23-23 28ZM47 103l6 17" fill="#72a783"/>
+<path d="M48 38v14m-7-7h14m122 18v13m-7-6h14" fill="none" stroke-width="2"/>
+</g></symbol>
+</defs></svg>
+<template id="card"><article class="card">
+ <div class="card-head"><div class="role"></div><h2 class="env"></h2><svg class="art" aria-hidden="true"><use></use></svg></div>
+ <div class="card-body">
+ <div class="spread legend"><span>Region</span><span>Serving version</span><span>Helm</span></div>
+ <div class="zones"></div>
+ <div class="pod"></div><hr>
+ <div class="order"><select></select><div class="counter"><button class="less" aria-label="Decrease quantity">−</button><output>1</output><button class="more" aria-label="Increase quantity">+</button></div></div>
+ <button class="pay spread"><span>Test checkout</span><span class="price">…</span></button>
+ <div class="receipt" role="status"></div>
+ </div></article></template>
+<script>
+const find=(selector,parent=document)=>parent.querySelector(selector);
+const money=x=>'$'+(x/100).toFixed(2);
+const time=t=>new Date(t*1000).toISOString().slice(11,19);
+const label=p=>(p||'Pending').replace(/([a-z])([A-Z])/g,'$1 $2');
+let snapshot, online=false, lastUpdate=0;
+function card(env){
+ const el=find('#card').content.firstElementChild.cloneNode(true), $=q=>find(q,el);
+ $('.env').textContent=env;
+ $('.role').textContent=env==='dev2'?'Source cluster':'Primary cluster';
+ $('use').setAttribute('href',env==='dev2'?'#mug':'#glass');
+ let selected='east', count=1, busy=false, lastMenu='';
+ const select=$('select'), pay=$('.pay'), receipt=$('.receipt'), zones={};
+ select.setAttribute('aria-label',env+' drink');
+ for(const region of ['east','west']){
+   const b=document.createElement('button');
+   b.className='zone';
+   b.innerHTML='<b>'+region+'</b><span class="version">…</span><span class="health">…</span>';
+   b.onclick=()=>{selected=region;update()};
+   zones[region]=b; $('.zones').append(b);
+ }
+ function update(){
+   const apps=snapshot?.apps||{};
+   for(const [key,b] of Object.entries(zones)){
+     const app=apps[env+'/'+key], v=find('.version',b), h=find('.health',b);
+     b.setAttribute('aria-pressed',key===selected);
+     if(app?.version && v.textContent!==app.version){
+       if(!['…','—'].includes(v.textContent)){v.classList.remove('changed');void v.offsetWidth;v.classList.add('changed')}
+       v.textContent=app.version;
+     }
+     if(!app?.version)v.textContent='—';
+     h.textContent=online?(app?.version?(app.helm==='UpgradeFailed'?'Failed':app.helm):'Offline'):'Stale';
+     h.title=app?.helm||'';
+     h.classList.toggle('error',h.textContent!=='Ready');
+   }
+   const app=apps[env+'/'+selected], menu=app?.menu||{};
+   $('.pod').textContent=app?.pod||'Waiting for a pod…';
+   const key=JSON.stringify(menu);
+   if(lastMenu!==key){
+     lastMenu=key;
+     const value=select.value;
+     select.replaceChildren(...Object.keys(menu).map(item=>new Option(item,item)));
+     if(value in menu)select.value=value;
+   }
+   $('output').textContent=count;
+   $('.less').disabled=count<=1;$('.more').disabled=count>=9;
+   pay.disabled=busy||!online||!menu[select.value];
+   $('.price').textContent=busy?'Sending…':menu[select.value]?money(menu[select.value]*count)+'  →':'—';
+   pay.querySelector('span').textContent='Test checkout · '+selected;
+ }
+ select.onchange=update;
+ $('.less').onclick=()=>{count--;update()}; $('.more').onclick=()=>{count++;update()};
+ pay.onclick=async()=>{
+   busy=true;update();
+   try{
+     const res=await fetch('/orders/'+env+'/'+selected,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({item:select.value,count})});
+     if(!res.ok)throw Error();
+     const r=await res.json();
+     receipt.textContent='✓ '+r.count+' × '+r.item+' · '+money(r.cents)+' · #'+r.receipt+'\n'+r.environment+' '+r.region+' · '+r.version+'\n'+r.pod;
+   }catch{receipt.textContent='Order unavailable. Check the region and retry.'}
+   finally{busy=false;update()}
+ };
+ $('.pay').disabled=true;
+ find('.pair').append(el);update();return update;
+}
+const views=[card('dev2'),card('dev1')];
+function render(){
+ const p=snapshot?.policy||{}, at=snapshot?.at;
+ find('.live').classList.toggle('dim',!online);
+ find('#connection').textContent=online?'Live · '+time(at)+' UTC':'Reconnecting…';
+ find('#phase').textContent=online?label(p.phase):'Waiting for live data';
+ find('#mode').textContent=p.mode||'Flux';
+ const info=find('#info');
+ const notes={
+   AwaitingApproval:'Approve in the terminal',Current:'The live pin matches the candidate.',
+   Verified:'Both primary regions verified.',RolledBack:'Previous version restored and verified.',
+   Blocked:p.message?.startsWith('digest already')?'Retry blocked for the failed version.':p.message,
+   Verifying:'Checking both dev1 regions · timeout '+p.timeout,
+   Restoring:'Restoring the previous primary version.',
+   Soaking:'Checking dev2 health for '+p.soak
+ };
+ info.textContent=online?(notes[p.phase]||p.message||''):'';
+ if(online&&p.phase==='AwaitingApproval'){const code=document.createElement('code');code.textContent='lab approve';info.append(' ',code)}
+ views.forEach(update=>update());
+ find('#changes').replaceChildren(...(snapshot?.changes||[]).slice(0,10).map(event=>{
+   const li=document.createElement('li'), stamp=document.createElement('time'), name=document.createElement('b'), summary=document.createElement('span');
+   stamp.textContent=time(event.at);name.textContent=event.name?.replace('/',' ')||'Policy';
+   summary.textContent=event.phase?label(event.phase):event.before+'  →  '+event.after;
+   li.append(stamp,name,summary);return li;
+ }));
+}
+async function refresh(){
+ try{
+  const res=await fetch('/state',{cache:'no-store',signal:AbortSignal.timeout(7000)});
+  if(!res.ok)throw Error();
+  const next=await res.json();
+  if(next.at!==snapshot?.at)lastUpdate=performance.now();
+  online=!!next.at&&performance.now()-lastUpdate<25000;
+  snapshot=next;
+ }catch{online=false}
+ render(); setTimeout(refresh,2500);
+}
+refresh();
+</script>
+</body>
+</html>

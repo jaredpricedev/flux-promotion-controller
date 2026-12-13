@@ -20,12 +20,24 @@ id="fpc-$(python3 -c 'import secrets; print(secrets.token_hex(5))')"
 image="$id:dev"
 registry=""
 clusters=()
+portal_pid=""
 cleanup() {
     set +e
+    if [[ -n "$portal_pid" ]]; then
+        kill "$portal_pid" 2>/dev/null
+        wait "$portal_pid" 2>/dev/null
+    fi
     for cluster in "${clusters[@]}"; do
         kind delete cluster --name "$cluster" --kubeconfig "$work/cleanup"
     done
     if [[ -n "$registry" ]]; then docker rm -fv "$registry" >/dev/null; fi
+    if [[ -n "${REGISTRY_WRITE:-}" ]]; then
+        for build in "$work"/loaded/payments-web-"${REGISTRY_WRITE##*:}"/*; do
+            if [[ -f "$build" ]]; then
+                docker image rm "payments-web-${REGISTRY_WRITE##*:}:${build##*/}" >/dev/null 2>&1
+            fi
+        done
+    fi
     docker image rm "$image" >/dev/null 2>&1
     cd "$root"
     rm -rf -- "$work"
@@ -97,6 +109,14 @@ scenario.policy("Current")
 for cluster in (2, 1):
     scenario.verify(cluster, "initial")
 PYTHON
+    python3 -B "$root/test/e2e/web.py" >portal.log 2>&1 &
+    portal_pid=$!
+    for _ in {1..60}; do
+        if grep -q '^Relay Coffee' portal.log || ! kill -0 "$portal_pid" 2>/dev/null; then break; fi
+        sleep 0.2
+    done
+    cat portal.log
+    grep -q '^Relay Coffee' portal.log
     echo "Use the lab prompt below. Exiting the prompt removes both temporary clusters."
     python3 -B "$root/test/e2e/lab.py" shell
 else
