@@ -1,0 +1,121 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.23.0
+  name: promotions.promotion.jaredpricedev.io
+spec:
+  group: promotion.jaredpricedev.io
+  names:
+    kind: Promotion
+    listKind: PromotionList
+    plural: promotions
+    shortNames:
+    - promos
+    singular: promotion
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.target
+      name: Target
+      type: string
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    - jsonPath: .spec.revision
+      name: Revision
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: PromotionSpec records the approved pair of artifacts and
+              rollback point.
+            properties:
+              digest:
+                type: string
+              healthyFor:
+                type: string
+              policyGeneration:
+                format: int64
+                type: integer
+              previousDigest:
+                type: string
+              revision:
+                type: string
+              sourceDigest:
+                type: string
+              target:
+                type: string
+              targetKustomizations:
+                items:
+                  type: string
+                type: array
+              targetUID:
+                description: |-
+                  UID is a type that holds unique ID values, including UUIDs.  Because we
+                  don't ONLY use UUIDs, this is an alias to string.  Being a type captures
+                  intent and helps make sure that UIDs and names do not get conflated.
+                type: string
+              timeout:
+                type: string
+            required:
+            - digest
+            - healthyFor
+            - policyGeneration
+            - previousDigest
+            - revision
+            - sourceDigest
+            - target
+            - targetKustomizations
+            - targetUID
+            - timeout
+            type: object
+            x-kubernetes-validations:
+            - message: Promotion specifications are immutable
+              rule: self == oldSelf
+          status:
+            properties:
+              healthySince:
+                format: date-time
+                type: string
+              lastCheck:
+                format: date-time
+                type: string
+              message:
+                type: string
+              phase:
+                type: string
+              startedAt:
+                format: date-time
+                type: string
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

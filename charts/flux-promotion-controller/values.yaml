@@ -1,0 +1,18 @@
+# Build and load the image locally or point to your registry before installing.
+image:
+  repository: flux-promotion-controller
+  tag: dev
+  pullPolicy: IfNotPresent
+replicaCount: 1
+# Optional pre-created Secret with a read-only backup kubeconfig in key "kubeconfig".
+sourceKubeconfigSecret: ""
+# No OCI writes unless the exact target resource name appears here.
+writableTargets: []
+# Additional namespaces on the local cluster with HelmReleases in Flux inventories.
+helmReleaseNamespaces: []
+resources:
+  requests:
+    cpu: 25m
+    memory: 64Mi
+  limits:
+    memory: 256Mi

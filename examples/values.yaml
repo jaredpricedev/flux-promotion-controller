@@ -1,0 +1,9 @@
+image:
+  repository: registry.example.com/platform/flux-promotion-controller
+  tag: dev
+sourceKubeconfigSecret: dev2-reader
+helmReleaseNamespaces:
+  - cluster-east
+  - cluster-west
+# Keep writes disabled until the Observe run has succeeded.
+writableTargets: []
