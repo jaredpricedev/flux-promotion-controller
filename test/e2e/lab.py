@@ -1,0 +1,351 @@
+"""Interactive exercises on the disposable pair provisioned by kind.sh."""
+
+import json
+import secrets
+import shlex
+import subprocess
+import sys
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+
+import scenario as s
+
+GUIDE = Path(__file__).with_name("LAB.md")
+BACKUP = s.app + "dev2"
+WEST = "payments-dev2-west"
+PENDING = Path("mismatch.json")
+HELP = """Run lab <command> or use the command name at the lab prompt.
+
+  status      Current policy, OCI digests and regional Helm results
+  watch       Refresh every four seconds. Ctrl+C stops watching
+  history     Promotion decisions, exact pins and rollback targets
+  events      Kubernetes events for this policy
+  logs        Recent controller logs
+  rbac        Check both service accounts against the API servers
+  guide       Full test plan, expected results and recovery steps
+
+  observe     Stage two good builds and leave the live digest alone
+  manual      Stage two good builds requiring approval
+  wrong       Approve the dev2 digest. The gate should stay closed
+  approve     Approve the exact eligible dev1 digest
+  auto        Publish a fresh matching pair for automatic promotion
+  mismatch    Publish only dev1 and wait for a matching dev2 revision
+  match       Publish the missing dev2 build from mismatch
+  invalid     Publish the same short Git SHA to both tags
+  gate        Suspend dev2 west before publishing a matching pair
+  pause       Suspend dev2 west during a soak
+  resume      Resume dev2 west so a new soak can start
+  fail        Publish a pair with a Helm error only in dev1 west
+  restart     Restart the controller, including during verification
+  retag       Move the candidate tag during verification
+  reset       Return to Observe with a fresh good pair, retaining history
+
+  mode observe|manual|auto   Change the gate on the current pair
+  dev1 <args> / dev2 <args>  Run kubectl in that lab, default flux-system
+  shell       Enter the interactive prompt. Use exit to leave"""
+
+MODES = {"observe": "Observe", "manual": "Manual", "auto": "Automatic"}
+
+
+def policy():
+    return s.get(1, "promotionpolicy", s.target)
+
+
+def artifact(obj):
+    a = obj.get("status", {}).get("artifact", {})
+    digest = a.get("revision", "").split("@")[-1]
+    revision = a.get("metadata", {}).get("org.opencontainers.image.revision", "")
+    return digest, revision
+
+
+def short(value):
+    return value.split(":")[-1][:12] if value else "—"
+
+
+def board():
+    p = policy()
+    st, spec = p.get("status", {}), p["spec"]
+    phase = st.get("phase", "Starting")
+    now = datetime.now(UTC)
+    print(f"PAYMENTS   dev2 → dev1   {now:%H:%M:%S} UTC")
+    message = (
+        st.get("message", "") if phase != "AwaitingApproval" else "Review the dev1 candidate below"
+    )
+    print(f"{spec['mode']}  ·  {phase}  ·  {message}")
+    print(f"Soak {spec['soak']}   Healthy {spec['healthyFor']}   Timeout {spec['timeout']}")
+    if st.get("healthySince"):
+        since = datetime.fromisoformat(st["healthySince"])
+        print(f"Backup healthy for {max(0, int((now - since).total_seconds()))}s")
+    if st.get("activePromotion"):
+        print("Active", st["activePromotion"])
+    print("\nOCI source          Git SHA        Manifest       Live pin")
+    for label, cluster, name in [
+        ("dev2 backup", 2, BACKUP),
+        ("dev1 candidate", 1, s.candidate),
+        ("dev1 live", 1, s.target),
+    ]:
+        obj = s.get(cluster, "ocirepository", name)
+        digest, revision = artifact(obj)
+        pin = obj["spec"]["ref"].get("digest")
+        print(f"{label:19} {short(revision):14} {short(digest):14} {short(pin)}")
+    west = s.get(2, "kustomization", WEST)
+    if west["spec"].get("suspend"):
+        print("Dev2 west is suspended. Use resume to restart the health check.")
+    print("\nEnvironment         Rendered build       Helm release")
+    for cluster in (2, 1):
+        for region in s.regions:
+            ns = "cluster-" + region
+            hr = s.get(cluster, "helmrelease", "payments", ns)
+            conditions = hr.get("status", {}).get("conditions", [])
+            ready = next((c for c in conditions if c["type"] == "Ready"), {})
+            cm = s.get(cluster, "cm", "payments-runtime", ns)
+            label = f"dev{cluster} {region}"
+            print(
+                f"{label:19} {cm['data']['build']:20} {ready.get('status', '?')}  {ready.get('reason', '')}"
+            )
+    if phase == "AwaitingApproval":
+        print("\nReview dev1 candidate", st.get("candidateDigest"))
+        approved = spec.get("approvedDigest")
+        if not approved:
+            print("Try wrong, then approve.")
+        elif approved == st.get("candidateDigest"):
+            print("Approval submitted. Waiting for reconciliation.")
+        else:
+            print("Approval does not match", approved)
+
+
+def history():
+    items = json.loads(s.kubectl(1, "get", "promotions", "-ojson"))["items"]
+    if not items:
+        print("No attempts yet.")
+    for item in sorted(items, key=lambda x: x["metadata"]["creationTimestamp"]):
+        meta, spec, status = item["metadata"], item["spec"], item.get("status", {})
+        print(meta["creationTimestamp"], meta["name"], status.get("phase", "Prepared"))
+        print(" ", status.get("message", ""))
+        for key in ("revision", "sourceDigest", "digest", "previousDigest"):
+            print(f"  {key:15} {spec[key]}")
+
+
+def idle():
+    p = policy()
+    if p.get("status", {}).get("activePromotion"):
+        raise RuntimeError(
+            "An attempt is active. Wait for verification or rollback before changing the exercise."
+        )
+    return p
+
+
+def patch_policy(mode, approved=None, p=None):
+    if p is None:
+        p = idle()
+    # Avoid changing a policy that entered a promotion since the last read.
+    patch = {
+        "metadata": {"resourceVersion": p["metadata"]["resourceVersion"]},
+        "spec": {"mode": MODES[mode], "approvedDigest": approved},
+    }
+    s.kubectl(1, "patch", "ppol", s.target, "--type=merge", "-p", json.dumps(patch))
+    print("Mode", MODES[mode], "·", "approval cleared" if not approved else "approved " + approved)
+
+
+def approve(wrong=False):
+    p = idle()
+    st = p.get("status", {})
+    if p["spec"]["mode"] != "Manual" or st.get("phase") != "AwaitingApproval":
+        raise RuntimeError("Wait for Manual / AwaitingApproval. Use status to check the gate.")
+    candidate = artifact(s.get(1, "ocirepository", s.candidate))[0]
+    if not candidate or candidate != st.get("candidateDigest"):
+        raise RuntimeError("Candidate changed. Wait for evaluation of the new build.")
+    digest = st["sourceDigest"] if wrong else candidate
+    if wrong and digest == candidate:
+        raise RuntimeError("This pair has identical digests. Stage a new manual pair.")
+    patch_policy("manual", digest, p)
+
+
+def pause(suspend):
+    idle()
+    s.kubectl(
+        2,
+        "patch",
+        "kustomization",
+        WEST,
+        "--type=merge",
+        "-p",
+        json.dumps({"spec": {"suspend": suspend}}),
+    )
+    print("dev2 west", "suspended" if suspend else "resumed")
+
+
+def publish(cluster, build, broken=False, invalid=False):
+    name = s.candidate if cluster == 1 else BACKUP
+    digest = s.push(cluster, build, broken, annotation="deadbee" if invalid else None)
+    s.kubectl(
+        cluster,
+        "annotate",
+        "ocirepository",
+        name,
+        f"reconcile.fluxcd.io/requestedAt={time.time_ns()}",
+        "--overwrite",
+    )
+    return digest
+
+
+def stage(case):
+    # Disable automatic writes before publishing. Do not enable the selected
+    # mode until Flux has seen this candidate, even if the old pair qualified.
+    patch_policy("observe")
+    pause(case == "gate")
+    build = "run-" + secrets.token_hex(4)
+    PENDING.unlink(missing_ok=True)
+    digest = publish(1, build, broken=case == "fail", invalid=case == "invalid")
+    if case == "mismatch":
+        PENDING.write_text(json.dumps({"build": build, "digest": digest}))
+    else:
+        publish(2, build, invalid=case == "invalid")
+
+    def fetched():
+        current = artifact(s.get(1, "ocirepository", s.candidate))[0]
+        return current == digest, short(current)
+
+    s.wait_for("dev1 candidate", fetched, 90)
+    mode = "observe" if case == "reset" else case if case in MODES else "auto"
+    if mode != "observe":
+        patch_policy(mode)
+    print("Use watch to follow the policy and both regions.")
+
+
+def match():
+    idle()
+    if not PENDING.exists():
+        raise RuntimeError("Start with mismatch.")
+    pending = json.loads(PENDING.read_text())
+    if artifact(s.get(1, "ocirepository", s.candidate))[0] != pending["digest"]:
+        raise RuntimeError("Candidate changed. Start a new mismatch exercise.")
+    publish(2, pending["build"])
+    PENDING.unlink()
+
+
+def permissions():
+    oci = "ocirepositories.source.toolkit.fluxcd.io/"
+    for n, verb, resource, allowed in [
+        (2, "get", oci + BACKUP, True),
+        (2, "patch", oci + BACKUP, False),
+        (1, "patch", oci + s.target, True),
+        (1, "patch", oci + s.candidate, False),
+        (1, "get", "secrets", False),
+    ]:
+        result = subprocess.run(
+            [
+                "kubectl",
+                "--kubeconfig",
+                f"dev{n}/config",
+                "-n",
+                s.source,
+                "auth",
+                "can-i",
+                verb,
+                resource,
+                "--as=system:serviceaccount:flux-system:fpc",
+            ],
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        answer = result.stdout.strip()
+        if answer != ("yes" if allowed else "no") or result.returncode != int(not allowed):
+            raise RuntimeError(
+                f"Unexpected permission for dev{n} {verb} {resource} {answer} {result.stderr}"
+            )
+        print(f"dev{n}   {answer:3}  {verb:5}  {resource}")
+
+
+def dispatch(args):
+    cmd, *rest = args or ["help"]
+    if cmd in ("dev1", "dev2"):
+        print(s.kubectl(int(cmd[-1]), *rest))
+    elif cmd == "mode" and len(rest) == 1 and rest[0] in MODES:
+        patch_policy(rest[0])
+    elif rest:
+        raise RuntimeError("Use help for command syntax.")
+    elif cmd == "status":
+        board()
+    elif cmd == "watch":
+        try:
+            while True:
+                if sys.stdout.isatty():
+                    print("\033[2J\033[H", end="")
+                board()
+                print("\nCtrl+C to stop watching", flush=True)
+                time.sleep(4)
+        except KeyboardInterrupt:
+            print()
+    elif cmd == "history":
+        history()
+    elif cmd == "rbac":
+        permissions()
+    elif cmd == "events":
+        print(
+            s.kubectl(
+                1,
+                "get",
+                "events",
+                "--field-selector",
+                f"involvedObject.name={s.target}",
+                "--sort-by=.metadata.creationTimestamp",
+            )
+        )
+    elif cmd == "logs":
+        print(s.kubectl(1, "logs", "deployment/fpc", "--tail=20"))
+    elif cmd in (*MODES, "fail", "gate", "invalid", "mismatch", "reset"):
+        stage(cmd)
+    elif cmd == "match":
+        match()
+    elif cmd in ("wrong", "approve"):
+        approve(cmd == "wrong")
+    elif cmd in ("pause", "resume"):
+        pause(cmd == "pause")
+    elif cmd == "restart":
+        print(s.kubectl(1, "rollout", "restart", "deployment/fpc"))
+        print(s.kubectl(1, "rollout", "status", "deployment/fpc", "--timeout=90s"))
+    elif cmd == "retag":
+        if policy().get("status", {}).get("phase") != "Verifying":
+            raise RuntimeError("Use retag during Verifying, for example during fail.")
+        publish(1, "next-" + secrets.token_hex(4))
+    elif cmd == "guide":
+        print(GUIDE.read_text())
+    elif cmd in ("help", "-h", "--help"):
+        print(HELP)
+    else:
+        raise RuntimeError("Unknown command. Use help.")
+
+
+def main():
+    if not all(Path(f"dev{n}/config").is_file() for n in (1, 2)):
+        raise RuntimeError("Missing lab kubeconfigs. Start with make lab.")
+    if sys.argv[1:] != ["shell"]:
+        if len(sys.argv) == 1:
+            board()
+            print()
+        dispatch(sys.argv[1:])
+        return
+    board()
+    print("\nType help for commands or guide for all exercises.")
+    while True:
+        try:
+            args = shlex.split(input("lab > "))
+            if args in (["exit"], ["quit"]):
+                return
+            if args:
+                dispatch(args)
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return
+        except (RuntimeError, ValueError, TimeoutError) as e:
+            print(e)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (RuntimeError, TimeoutError) as e:
+        sys.exit(str(e))

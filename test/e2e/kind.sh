@@ -2,8 +2,16 @@
 # Run only against two fresh clusters. Keep the caller's kubeconfig untouched.
 set -euo pipefail
 umask 077
+mode=${1:-test}
+if [[ "$mode" != test && "$mode" != lab ]]; then
+    echo "Usage: $0 [test|lab]" >&2
+    exit 2
+fi
 root=$(cd "$(dirname "$0")/../.." && pwd)
 for tool in kind docker kubectl helm flux python3; do command -v "$tool" >/dev/null; done
+if [[ "$mode" = lab ]]; then
+    python3 -c 'import sys; sys.version_info >= (3, 11) or sys.exit("make lab requires Python 3.11 or newer")'
+fi
 export KIND_EXPERIMENTAL_PROVIDER=docker
 work=$(mktemp -d)
 cd "$work"
@@ -52,7 +60,9 @@ for ns in flux-system cluster-east cluster-west; do
 done
 server=$(bridge_ip "$id-dev2-control-plane")
 ca=$(kubectl config view --minify --raw -o jsonpath='{.clusters[0].cluster.certificate-authority-data}')
-token=$(kubectl -n flux-system create token fpc --duration=1h)
+duration=1h
+if [[ "$mode" = lab ]]; then duration=12h; fi
+token=$(kubectl -n flux-system create token fpc --duration="$duration")
 cat >reader.yaml <<YAML
 apiVersion: v1
 kind: Config
@@ -78,4 +88,17 @@ kubectl -n flux-system create secret generic dev2-reader --from-file=kubeconfig=
 helm install fpc "$root/charts/flux-promotion-controller" -n flux-system --wait \
     --set "image.repository=$id" --set image.tag=dev --set sourceKubeconfigSecret=dev2-reader \
     --set 'helmReleaseNamespaces={cluster-east,cluster-west}' --set 'writableTargets={payments-2.0.0-dev1}'
-python3 "$root/test/e2e/scenario.py"
+if [[ "$mode" = lab ]]; then
+    export PYTHONPATH="$root/test/e2e"
+    python3 -B - <<'PYTHON'
+import scenario
+scenario.bootstrap(mode="Observe")
+scenario.policy("Current")
+for cluster in (2, 1):
+    scenario.verify(cluster, "initial")
+PYTHON
+    echo "Use the lab prompt below. Exiting the prompt removes both temporary clusters."
+    python3 -B "$root/test/e2e/lab.py" shell
+else
+    python3 "$root/test/e2e/scenario.py"
+fi

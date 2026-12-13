@@ -69,7 +69,7 @@ def revision(build):
     return "main@sha1:" + hashlib.sha1(("git:payments/" + build).encode()).hexdigest()
 
 
-def push(cluster, build, fail=False):
+def push(cluster, build, fail=False, *, annotation=None):
     name = "dev" + str(cluster)
     directory = run / "artifacts" / (name + "-" + build + ("-broken" if fail else ""))
     for region in regions:
@@ -90,6 +90,7 @@ def push(cluster, build, fail=False):
             "HelmRelease", "helm.toolkit.fluxcd.io/v2", "payments", spec, "cluster-" + region
         )
         (directory / region / "release.yaml").write_text(json.dumps(hr))
+    git_revision = annotation or revision(build)
     result = command(
         "flux",
         "push",
@@ -100,12 +101,12 @@ def push(cluster, build, fail=False):
         str(directory),
         "--source=https://example.org/payments",
         "--revision",
-        revision(build),
+        git_revision,
         "-o",
         "json",
     )
     digest = json.loads(result)["digest"]
-    log("Pushed", name, build, "broken-west" if fail else "good", digest, revision(build))
+    log("Pushed", name, build, "broken-west" if fail else "good", digest, git_revision)
     return digest
 
 
@@ -133,7 +134,7 @@ def repository(name, tag, digest=None, chart=False):
     )
 
 
-def bootstrap():
+def bootstrap(mode="Automatic"):
     chart = run / "chart"
     (chart / "templates").mkdir(parents=True, exist_ok=True)
     (chart / "Chart.yaml").write_text("apiVersion: v2\nname: payments-chart\nversion: 1.0.0\n")
@@ -178,7 +179,7 @@ data:
             )
         log(create(cluster, resources))
     spec = {
-        "mode": "Automatic",
+        "mode": mode,
         "source": app + "dev2",
         "candidate": candidate,
         "sourceKustomizations": ["payments-dev2-" + x for x in regions],

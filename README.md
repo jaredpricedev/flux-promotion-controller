@@ -126,6 +126,10 @@ KUBEBUILDER_ASSETS=/path/to/envtest/bin make integration
 
 The integration test starts a disposable Kubernetes API server and etcd, loads the generated CRDs and upstream Flux CRDs, and simulates Flux status updates. It never contacts your clusters. Use [envtest binaries](https://book.kubebuilder.io/reference/envtest.html) for Kubernetes 1.36. On chart upgrades, apply updated CRDs separately because Helm installs resources in `crds/` only on first installation.
 
+### Interactive two-cluster lab
+
+Run `make lab` for a [guided dev2 → dev1 lab](test/e2e/LAB.md). Use the same tools as the automated test below, with Python 3.11 or newer. At the prompt, try `manual`, `watch`, then `approve` when the candidate qualifies. Try `fail` to see a partial release and rollback. Type `help` for the command list. Exiting removes both temporary clusters.
+
 ### Two-cluster test
 
 Run `make e2e` with a local Docker daemon capable of running kind, an IPv4 kind network, Bash, kind, kubectl, the Flux CLI, Helm 3 and Python 3. The [test](test/e2e/kind.sh) builds this checkout and creates two temporary kind clusters with separate kubeconfigs. It installs the Flux source, Kustomize and Helm controllers on each. The promotion controller runs on dev1 with the chart's RBAC and a short-lived read-only dev2 credential. The test registry uses plain HTTP on the kind network and a random loopback port.
