@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	helm "github.com/fluxcd/helm-controller/api/v2"
 	kust "github.com/fluxcd/kustomize-controller/api/v1"
@@ -85,6 +86,36 @@ func validateTarget(o *source.OCIRepository) error {
 	return nil
 }
 
+// Flux sets Ready=Unknown while checking an already-applied revision for
+// drift. One fresh read prevents a brief check from resetting the full soak
+// every time the controller and Flux poll at the same interval.
+func readConsumer(ctx context.Context, c client.Reader, key client.ObjectKey, revision string) (*kust.Kustomization, error) {
+	k := new(kust.Kustomization)
+	if err := c.Get(ctx, key, k); err != nil {
+		return nil, err
+	}
+	cond := meta.FindStatusCondition(k.Status.Conditions, "Ready")
+	if k.DeletionTimestamp != nil || k.Spec.Suspend || k.Status.LastAppliedRevision != revision ||
+		k.Status.ObservedGeneration != k.Generation || cond == nil || cond.Status != metav1.ConditionUnknown ||
+		cond.Reason != "Progressing" || !meta.IsStatusConditionTrue(k.Status.Conditions, "Reconciling") ||
+		meta.IsStatusConditionTrue(k.Status.Conditions, "Stalled") {
+		return k, nil
+	}
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(time.Second):
+	}
+	fresh := new(kust.Kustomization)
+	if err := c.Get(ctx, key, fresh); err != nil {
+		return nil, err
+	}
+	if fresh.UID != k.UID || fresh.Generation != k.Generation {
+		return nil, fmt.Errorf("Kustomization %s changed during drift check", key)
+	}
+	return fresh, nil
+}
+
 // All named consumers must have applied the exact artifact. A Kustomization
 // can be Ready before the HelmReleases created by its apply have converged.
 func consumers(ctx context.Context, c client.Reader, o *source.OCIRepository, names []string) error {
@@ -92,8 +123,8 @@ func consumers(ctx context.Context, c client.Reader, o *source.OCIRepository, na
 		return errors.New("no consumers configured")
 	}
 	for _, name := range names {
-		k := new(kust.Kustomization)
-		if err := c.Get(ctx, client.ObjectKey{Namespace: o.Namespace, Name: name}, k); err != nil {
+		k, err := readConsumer(ctx, c, client.ObjectKey{Namespace: o.Namespace, Name: name}, o.Status.Artifact.Revision)
+		if err != nil {
 			return err
 		}
 		ref := k.Spec.SourceRef
