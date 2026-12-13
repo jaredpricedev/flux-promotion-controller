@@ -1,5 +1,5 @@
 CHART := charts/flux-promotion-controller
-.PHONY: build generate test integration lint
+.PHONY: build generate test integration lint e2e
 
 build:
 	go build -trimpath -o bin/flux-promotion-controller ./cmd/controller
@@ -24,3 +24,6 @@ integration:
 lint:
 	go vet ./...
 	helm lint $(CHART)
+
+e2e:
+	bash test/e2e/kind.sh

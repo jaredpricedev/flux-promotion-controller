@@ -105,7 +105,7 @@ Use protected Git review or restricted Kubernetes RBAC for policy changes. Anyon
 
 ## Recovery and limitations
 
-- Flux status is sampled about every 15 seconds. A failed check, changed artifact pair or gap over 45 seconds restarts the healthy period. Health reflects Flux conditions, with no independent pod probes or external metric checks.
+- Flux status is sampled about every 15 seconds. When Flux briefly reports an already-applied Kustomization as progressing during a drift check, the controller reads it again after one second. The fresh read must pass all readiness checks. A failed check, changed artifact pair or gap over 45 seconds restarts the healthy period. Health reflects Flux conditions, with no independent pod probes or external metric checks.
 - Before patching, the controller persists a `Promotion` with an immutable specification, rechecks eligibility and tests the target UID, resource version and prior pin. The live source remains active. The controller stops on an unexpected pin change.
 - The target must converge and stay healthy for `healthyFor` within `timeout`. On timeout the controller restores the previous pin and verifies it with a fresh timeout. A rollback timeout requires operator attention. In-flight verification and rollback continue independently of later tag changes, backup availability and policy mode changes. Keep the target annotation and write access in place during recovery.
 - A retained Promotion blocks another automatic attempt for that policy UID and digest. Inspect the record before deleting it. Prefer a corrected build with a new digest. Deleting a policy also garbage-collects its owned history and stops any in-flight verification. The live pin remains.
@@ -125,3 +125,15 @@ KUBEBUILDER_ASSETS=/path/to/envtest/bin make integration
 ```
 
 The integration test starts a disposable Kubernetes API server and etcd, loads the generated CRDs and upstream Flux CRDs, and simulates Flux status updates. It never contacts your clusters. Use [envtest binaries](https://book.kubebuilder.io/reference/envtest.html) for Kubernetes 1.36. On chart upgrades, apply updated CRDs separately because Helm installs resources in `crds/` only on first installation.
+
+### Two-cluster test
+
+Run `make e2e` with a local Docker daemon capable of running kind, an IPv4 kind network, Bash, kind, kubectl, the Flux CLI, Helm 3 and Python 3. The [test](test/e2e/kind.sh) builds this checkout and creates two temporary kind clusters with separate kubeconfigs. It installs the Flux source, Kustomize and Helm controllers on each. The promotion controller runs on dev1 with the chart's RBAC and a short-lived read-only dev2 credential. The test registry uses plain HTTP on the kind network and a random loopback port.
+
+The [scenario](test/e2e/scenario.py) publishes separate OCI builds with synthetic Git revisions. East and west are namespaces on each management cluster. Each Helm release renders a ConfigMap recording the build, environment and region. The test covers three cases.
+
+1. Moving the dev1 tag alone leaves both dev1 releases on the initial digest.
+2. A matching dev2 revision starts a 45-second soak. Dev1 then deploys its own digest and verifies both releases.
+3. A deliberate Helm rendering error in dev1 west triggers a timeout. Both regions must return to the previous build, and the failed digest must be blocked from automatic retry.
+
+The script removes its clusters, registry, temporary credentials and test image on exit. It does not exercise remote workload clusters, application traffic or registry retention.
