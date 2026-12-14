@@ -1,0 +1,28 @@
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: payments-dev2-cluster-a-candidate
+  namespace: flux-system
+spec:
+  interval: 1m
+  url: oci://registry.example.com/payments
+  ref:
+    tag: dev2-cluster-a
+  secretRef:
+    name: registry-reader
+---
+apiVersion: promotion.jaredpricedev.io/v1alpha1
+kind: PromotionPolicy
+metadata:
+  # The policy name selects the pre-existing, digest-pinned live OCIRepository.
+  name: payments-dev2-cluster-a
+  namespace: flux-system
+spec:
+  mode: Observe
+  source: payments-dev1-cluster-a
+  candidate: payments-dev2-cluster-a-candidate
+  sourceKustomizations: [payments-dev1-cluster-a]
+  targetKustomizations: [payments-dev2-cluster-a]
+  soak: 30m
+  healthyFor: 5m
+  timeout: 15m

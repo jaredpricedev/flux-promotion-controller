@@ -1,0 +1,5 @@
+resources:
+- ../crd
+- ../runtime
+# +kubebuilder:scaffold:crdkustomizecainjectionns
+# +kubebuilder:scaffold:crdkustomizecainjectionname
