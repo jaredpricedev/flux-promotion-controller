@@ -1,7 +1,7 @@
+labels:
+- pairs:
+    app.kubernetes.io/managed-by: kustomize
 resources:
 - service_account.yaml
 - role.yaml
 - role_binding.yaml
-labels:
-- pairs:
-    app.kubernetes.io/managed-by: kustomize

@@ -131,11 +131,20 @@ if [[ "$mode" = lab ]]; then
 import scenario
 scenario.bootstrap(mode="Observe")
 for site in scenario.sites:
-    scenario.policy("Current",site=site)
+    scenario.policy("Current", site=site)
 for cluster in (2, 1):
     scenario.verify(cluster, "initial")
 PYTHON
-    python3 -B "$root/test/e2e/web.py" >portal.log 2>&1 &
+    # A second terminal can use the same ephemeral lab without changing KUBECONFIG.
+    {
+        printf '#!/usr/bin/env bash\nset -eu\ncd %q\n' "$work"
+        printf 'export REGISTRY_WRITE=%q REGISTRY_READ=%q KIND_EXPERIMENTAL_PROVIDER=docker\n' \
+            "$REGISTRY_WRITE" "$REGISTRY_READ"
+        printf 'exec python3 -B %q "$@"\n' "$root/test/e2e/lab.py"
+    } >lab
+    chmod 700 lab
+    echo "From another terminal, run $work/lab status"
+    python3 -B "$root/test/e2e/web.py" --host "${LAB_HOST:-127.0.0.1}" --port "${LAB_PORT:-0}" >portal.log 2>&1 &
     portal_pid=$!
     for _ in {1..60}; do
         if grep -q '^Relay Coffee' portal.log || ! kill -0 "$portal_pid" 2>/dev/null; then break; fi

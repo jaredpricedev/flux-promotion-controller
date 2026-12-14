@@ -40,14 +40,14 @@ func (r *PromotionPolicyReconciler) SetupWithManager(mgr ctrl.Manager) error {
 
 // The baseline role intentionally grants no OCI patches. Grant patch by name only
 // for explicitly enrolled targets, and HelmRelease reads in inventory namespaces.
-// +kubebuilder:rbac:namespace=system,groups=promotion.jaredpricedev.io,resources=promotionpolicies,verbs=get;list;watch
-// +kubebuilder:rbac:namespace=system,groups=promotion.jaredpricedev.io,resources=promotions,verbs=create;get
-// +kubebuilder:rbac:namespace=system,groups=promotion.jaredpricedev.io,resources=promotionpolicies/status;promotions/status,verbs=update
-// +kubebuilder:rbac:namespace=system,groups=source.toolkit.fluxcd.io,resources=ocirepositories,verbs=get
-// +kubebuilder:rbac:namespace=system,groups=kustomize.toolkit.fluxcd.io,resources=kustomizations,verbs=get
-// +kubebuilder:rbac:namespace=system,groups=helm.toolkit.fluxcd.io,resources=helmreleases,verbs=get
-// +kubebuilder:rbac:namespace=system,groups=coordination.k8s.io,resources=leases,verbs=create;get;update
-// +kubebuilder:rbac:namespace=system,groups="";events.k8s.io,resources=events,verbs=create;patch;update
+// +kubebuilder:rbac:namespace=flux-promotion-controller-system,groups=promotion.jaredpricedev.io,resources=promotionpolicies,verbs=get;list;watch
+// +kubebuilder:rbac:namespace=flux-promotion-controller-system,groups=promotion.jaredpricedev.io,resources=promotions,verbs=create;get
+// +kubebuilder:rbac:namespace=flux-promotion-controller-system,groups=promotion.jaredpricedev.io,resources=promotionpolicies/status;promotions/status,verbs=update
+// +kubebuilder:rbac:namespace=flux-promotion-controller-system,groups=source.toolkit.fluxcd.io,resources=ocirepositories,verbs=get
+// +kubebuilder:rbac:namespace=flux-promotion-controller-system,groups=kustomize.toolkit.fluxcd.io,resources=kustomizations,verbs=get
+// +kubebuilder:rbac:namespace=flux-promotion-controller-system,groups=helm.toolkit.fluxcd.io,resources=helmreleases,verbs=get
+// +kubebuilder:rbac:namespace=flux-promotion-controller-system,groups=coordination.k8s.io,resources=leases,verbs=create;get;update
+// +kubebuilder:rbac:namespace=flux-promotion-controller-system,groups="";events.k8s.io,resources=events,verbs=create;patch;update
 
 func (r *PromotionPolicyReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	p := new(api.PromotionPolicy)

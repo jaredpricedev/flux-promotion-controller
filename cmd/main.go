@@ -9,6 +9,7 @@ import (
 	kust "github.com/fluxcd/kustomize-controller/api/v1"
 	source "github.com/fluxcd/source-controller/api/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/client-go/tools/clientcmd"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
@@ -28,10 +29,10 @@ var (
 )
 
 func init() {
-	must(promotionv1alpha1.AddToScheme(scheme))
-	must(source.AddToScheme(scheme))
-	must(kust.AddToScheme(scheme))
-	must(helm.AddToScheme(scheme))
+	utilruntime.Must(promotionv1alpha1.AddToScheme(scheme))
+	utilruntime.Must(source.AddToScheme(scheme))
+	utilruntime.Must(kust.AddToScheme(scheme))
+	utilruntime.Must(helm.AddToScheme(scheme))
 	// +kubebuilder:scaffold:scheme
 }
 
