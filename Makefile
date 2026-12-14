@@ -13,7 +13,7 @@ CONTROLLER_GEN ?= $(LOCALBIN)/controller-gen-$(CONTROLLER_TOOLS_VERSION)
 KUSTOMIZE ?= $(LOCALBIN)/kustomize-$(KUSTOMIZE_VERSION)
 ENVTEST ?= $(LOCALBIN)/setup-envtest-$(ENVTEST_VERSION)
 
-.PHONY: all help manifests generate fmt vet lint test integration test-e2e e2e lab build run docker-build docker-push build-installer install uninstall deploy undeploy controller-gen kustomize envtest setup-envtest
+.PHONY: verify-scaffold all help manifests generate fmt vet lint test integration test-e2e e2e lab build run docker-build docker-push build-installer install uninstall deploy undeploy controller-gen kustomize envtest setup-envtest
 all: build
 
 help: ## List targets.
@@ -86,8 +86,8 @@ uninstall: ## Delete the CRDs and their instances.
 deploy: build-installer ## Deploy to the existing flux-system namespace.
 	$(KUBECTL) apply -f dist/install.yaml
 
-undeploy: build-installer ## Remove the manager and RBAC, retaining CRDs and history.
-	$(KUBECTL) delete --ignore-not-found -f dist/install.yaml --selector=app.kubernetes.io/managed-by=kustomize
+undeploy: ## Remove the manager and RBAC, retaining CRDs and history.
+	$(KUBECTL) delete --ignore-not-found -k config/runtime
 
 controller-gen: $(CONTROLLER_GEN)
 kustomize: $(KUSTOMIZE)
@@ -107,3 +107,6 @@ $(KUSTOMIZE):
 $(ENVTEST):
 	@GOBIN="$(LOCALBIN)" go install sigs.k8s.io/controller-runtime/tools/setup-envtest@$(ENVTEST_VERSION)
 	@mv "$(LOCALBIN)/setup-envtest" "$@"
+
+verify-scaffold: controller-gen kustomize ## Exercise kubebuilder create api in a disposable project copy.
+	CONTROLLER_GEN="$(CONTROLLER_GEN)" KUSTOMIZE="$(KUSTOMIZE)" bash hack/verify-scaffold.sh

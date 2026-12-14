@@ -1,9 +1,5 @@
-# Use the existing Flux namespace. Never make an operator uninstall delete it.
-namespace: flux-system
-namePrefix: flux-promotion-
 resources:
 - ../crd
-- ../rbac
-- ../manager
+- ../runtime
 # +kubebuilder:scaffold:crdkustomizecainjectionns
 # +kubebuilder:scaffold:crdkustomizecainjectionname

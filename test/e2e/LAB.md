@@ -1,97 +1,99 @@
-# Flux promotion lab · dev2 → dev1
+# Flux promotion lab · dev1/cluster-a → dev2/cluster-a
 
-You operate the payments release. Each build produces two OCI artifacts from one synthetic Git revision. Dev2 follows its tag. Dev1 has a candidate that follows the dev1 tag and a live source pinned by digest. Each cluster has two local Helm releases, one in each of the east and west namespaces.
+The two kind clusters represent matching sites in one development environment. Flux on **dev1** follows a tag. On **dev2** the candidate follows its own tag, and the live OCIRepository is pinned by digest. The controller on dev2 checks both bundles for the same Git revision before promoting the dev2 digest.
 
-## Open the controls
+| Workload | Source | Target | Who can change the live pin |
+| --- | --- | --- | --- |
+| Payments | dev1/cluster-a | dev2/cluster-a | The controller on dev2 after all gates pass |
+| Control | dev1/cluster-b | dev2/cluster-b | The controller has no patch access |
 
-- In the hosted playground, open the private Relay Coffee link and run `lab shell` in the terminal. For a second view, run `lab watch` in another terminal. A single command also works, for example `lab history` or `lab guide`.
-- In a fresh checkout, run `make lab` with Docker, kind, kubectl, Flux CLI, Helm 3, Bash and Python 3.11 or newer. Open the loopback URL printed next to **Relay Coffee**. Exiting this local prompt stops the web server and removes the two temporary kind clusters and registry. The default kubeconfig is left alone.
+Cluster-b uses a separate namespace, source, candidate, policy and live pin on the **same two kind clusters**. It stays in Observe mode so you can check isolation. Every namespace has two HelmReleases. `payments` serves orders and `payments-check` is a small release used to demonstrate a failed verification while the app still serves traffic.
 
-Use the commands below at the **lab >** prompt. Use `watch` to follow a change, then Ctrl+C to return. Run `status` for one snapshot, `help` for commands and `exit` to leave. In the hosted playground, leaving the prompt keeps your lab running until the session expires.
+## Start here
 
-## Try the running app
+- In the hosted playground, open the private Relay Coffee link and run `lab shell`. You can also issue a single command from the regular terminal with a `lab` prefix, such as `lab status`, `lab guide` or `lab approve`.
+- In a checkout, run `make lab` with Docker, kind, kubectl, Flux CLI, Helm 3, Bash and Python 3.11+. Open the loopback URL printed next to **Relay Coffee**. The script prints a temporary command path for use from another terminal. Keep the original prompt open. Exiting it removes the clusters, registry and web server. The default kubeconfig is untouched.
 
-Relay Coffee shows the version served by each of the four Kubernetes Services. Pick **east** in dev1, select a drink and click **Test checkout**. The pod calculates the total and sends back a receipt with its version, environment, region and pod name. No payment details are needed and no money changes hands. Try the same request in dev2. Keep the page open to watch the live version and release activity update every few seconds. Each receipt records the version at order time.
+Use the commands below at the **lab >** prompt. Run `watch` to refresh the console and Ctrl+C to return. In the hosted playground, leaving your prompt keeps the lab running until the session expires.
 
-In the terminal, try `order dev1 east` and `order dev2 west`. To find the receipt in the pod log, run `dev1 logs deployment/payments -n cluster-east --tail=5` before the pod is replaced.
+## Follow a successful release
 
-### Watch with K9s
-
-In separate hosted terminal tabs, run `k9s-dev2` and `k9s-dev1`. From the lab prompt, use `k9s dev2` or `k9s dev1` with K9s installed. Both open the pods view across all namespaces. Check the context in the header, filter with `/payments` and press Enter. Select a pod and press `l` to see orders. Press Esc to return.
-
-Use `:deploy` for the running images, `:helmreleases` for regional upgrades and `:ocirepositories` for Flux sources. On dev1, try `:ppol` for the policy and `:promos` for individual attempts. Press Enter after each resource command. Use `:quit` to exit.
-
-## First promotion
-
-1. Run `status`. Note the live pin, the environment builds and the policy mode. If you already see **AwaitingApproval**, skip to step 3.
-2. Run `manual`, then `watch`. The dev2 regions must both become healthy. After a 45-second soak the policy enters **AwaitingApproval**. Dev1 is still on the old pin.
-3. Run `wrong`. Wait at least one 15-second poll. The dev2 digest cannot approve the dev1 build, even with the same revision. Check `status`.
-4. Review the full candidate digest, run `approve`, then `watch`. Expect **Verifying**, then **Verified** or **Current**. The live pin should equal the dev1 candidate. Place a new order in dev1 east. Both dev1 regions should now serve the same version as dev2.
-5. Run `history`. Compare `sourceDigest` (dev2), `digest` (dev1) and `previousDigest` (rollback). The history retains the result after the policy moves on.
-
-## Test the gates
-
-Start a new case when no promotion is active. New builds get unique IDs so cases can be repeated. Use `reset` between cases if desired. It resumes dev2 west, clears approval, and stages a fresh healthy pair in Observe mode. The live pin and history are preserved.
-
-| Test | Run | Expected behavior |
-| --- | --- | --- |
-| Observe only | `observe` | After the soak, **Observing**. No pin change and no new promotion. |
-| Change mode on the same builds | After Observing, `mode manual` | **AwaitingApproval**. The unchanged pair keeps its healthy time. |
-| Automatic | `auto` | A fresh pair soaks, then dev1 deploys its own digest and verifies both regions. |
-| Mismatched commits | `mismatch`, wait for **Waiting**, then `match` | Moving only the dev1 tag leaves the live source untouched. Publishing dev2 unblocks the same candidate. |
-| Short revision | `invalid` | Both artifacts advertise the same short SHA. The policy requires a full Git revision and stays **Waiting**. |
-| Missing consumer health | `gate`, then `resume` | Dev2 west is suspended. East alone cannot qualify. A fresh soak starts when west catches up. |
-| Interrupt the soak | During **Soaking**, run `pause`, wait for **Waiting**, then `resume` | The previous healthy time is discarded. Watch for a new timer. |
-| Stale approval | `manual`, then `wrong` when eligible | The wrong digest leaves dev1 pinned. Only an exact match permits the change. |
-| Read-only boundary | `rbac` | Dev2 reads sources. Only the dev1 live source can be patched. The candidate and Secrets remain protected. |
+1. Run `status`. Note the live pin and versions. If you see **AwaitingApproval**, go to step 3.
+2. Run `manual`, then `watch`. Both HelmReleases on dev1/cluster-a must be healthy for 45 seconds. Dev2 keeps its old pin during this time.
+3. Pick cluster-a on both cards in Relay Coffee. Click **Test checkout** and compare the receipts. Each order returns the pod name, its baked-in version and a test total. Try `order dev1 cluster-a` and `order dev2 cluster-a` in the console. No money changes hands.
+4. Optionally run `wrong` and wait for a 15-second poll. The source digest cannot approve the dev2 bundle, even though the two bundles have the same Git revision.
+5. Review the full dev2 candidate digest in `status`. Run `approve`, then `watch`. Expect **Verifying**, then **Verified** or **Current**. Both sides of cluster-a now serve the new version. Check that cluster-b still serves its original version.
+6. Run `history`. Compare `sourceDigest` (dev1), `digest` (dev2) and `previousDigest` (the rollback point). Compare a new receipt with `dev2 logs deployment/payments -n cluster-a --tail=5`.
 
 ## Break a release
 
-Run `fail`, then `watch`. This publishes a healthy dev2 build and a dev1 build with a deliberate Helm template error only in west. Look for these results.
+Run `fail`, then `watch`. This publishes a healthy dev1 build and a matching dev2 build with a deliberate rendering error in **payments-check**. The controller switches to Automatic for this exercise.
 
-1. **Verifying**. Dev1 east advances. West reports **UpgradeFailed** and keeps serving the previous version. Place a test order in each dev1 region to see the split.
-2. **Restart recovery**. During verification, run `restart`. Compare `history` and `dev1 get promotions -o yaml` before and after. The same attempt, start time and rollback target survive the leadership change.
-3. **Timeout and rollback**. About two minutes after verification starts, the controller restores the previous digest. Watch dev1 east return to the old version. Both regions must be healthy there for 15 seconds before **RolledBack**. Try another checkout in east and compare its receipt with dev2, which keeps the new version.
-4. **Retry suppression**. Leave the failed tag in place for another soak. Expect **Blocked** and a single record for the failed digest. Run `auto` to recover with a new digest.
-5. **Moving tag during verification**. On a separate `fail` run, use `retag` during **Verifying**. The candidate changes while the in-flight attempt keeps its own rollback target. After rollback expect **Waiting** because dev2 and the new candidate differ.
+1. During **Verifying**, place an order on dev2/cluster-a. The app serves the new version while the check reports **UpgradeFailed**. Run `dev2 describe helmrelease payments-check -n cluster-a` and look for `deliberate verification failure`.
+2. Optional restart test. During verification run `restart`. Use `history` and `dev2 get promos -o yaml` to confirm the attempt and rollback target survive.
+3. After the two-minute verification timeout, the controller restores the previous dev2 pin. Watch for **Restoring**, then **RolledBack** after a fresh 15-second health check. Order again on dev2. Dev1 keeps the new version. The original cluster-b pod and digest should be unchanged.
+4. Leave the failed candidate in place. After another soak, expect **Blocked** and just one attempt for the failed digest. Run `auto` to recover with a fresh build.
+5. On a separate failure run, use `retag` during **Verifying**. The in-flight attempt keeps its original rollback target. After rollback expect **Waiting** because the new dev2 candidate differs from dev1.
 
-Polling, leader election and image downloads can add time. **Prepared** and **RollingBack** may pass too quickly to see in a snapshot. Check `events`, `logs` and `history`.
+Polling and reconciliation add time. **Prepared** and **RollingBack** may pass too quickly to see in a snapshot. Check `events`, `logs` and `history`.
+
+## Watch with K9s
+
+In separate hosted terminal tabs run `k9s-dev1` and `k9s-dev2`. At the lab prompt use `k9s dev1` or `k9s dev2` with K9s installed. Check the context in the header. Use `:pods` and filter with `/payments`. Select a pod and press `l` for its logs, then Esc to return.
+
+Use `:deploy` for images, `:helmreleases` for upgrades and `:ocirepositories` for sources. On dev2, use `:ppol` for policies and `:promos` for attempts. Press Enter after each resource command. Use `:quit` to exit.
+
+## Test the gates
+
+Start a new case when no attempt is active. `reset` resumes the dev1 Kustomization, clears approval and publishes a fresh matching pair in Observe mode. It preserves the live pin and history.
+
+| Test | Run | Expected behavior |
+| --- | --- | --- |
+| Observe | `observe` | **Observing** after the soak. No pin change. |
+| Change mode | After Observing, `mode manual` | **AwaitingApproval** for the unchanged pair, retaining its healthy time. |
+| Automatic | `auto` | A fresh pair soaks, then dev2 promotes and verifies its digest. |
+| Mismatched commits | `mismatch`, wait for **Waiting**, then `match` | Moving only the dev2 tag leaves the live pin untouched. Publishing dev1 unblocks the candidate. |
+| Short revision | `invalid` | Both bundles advertise a short SHA. The policy stays **Waiting**. |
+| Missing consumer | `gate`, then `resume` | Dev1's Kustomization is suspended. The soak starts after it catches up. |
+| Interrupted soak | During **Soaking**, `pause`, wait for **Waiting**, then `resume` | The old healthy time is discarded. |
+| Stale approval | `manual`, then `wrong` when eligible | Only the exact candidate digest permits the change. |
+| Permissions | `rbac` | Read-only source, patch only the dev2/cluster-a live pin. Candidate, Secrets and cluster-b remain protected. |
 
 ## Inspect Kubernetes directly
 
-The `dev1` and `dev2` commands pass arguments to kubectl with that cluster's lab kubeconfig. They default to the flux-system namespace and use lab administrator credentials. The promotion controller itself runs under a restricted service account.
+The `dev1` and `dev2` commands pass arguments to kubectl with lab administrator credentials and default to the flux-system namespace. The controller runs under a restricted ServiceAccount.
 
 ```text
-dev1 get ppol -o yaml
-dev1 get promotions -o yaml
-dev1 get ocirepositories
-dev2 get kustomizations
+dev2 get ppol -o yaml
+dev2 get promotions -o yaml
+dev2 get ocirepositories
+dev1 get kustomizations
 dev2 get helmreleases -A
-dev1 describe helmrelease payments -n cluster-west
-dev1 get deployments,pods,services -n cluster-east -o wide
-dev1 get leases
+dev2 get deployments,pods,services -n cluster-a -o wide
+dev2 get pods -n cluster-b
+dev2 get leases
 ```
 
 ### Check enrollment protection
 
-When no attempt is active, use `mode observe` and run the following commands one at a time. Wait for **Blocked** after the first command. Restore the annotation with the second command before running any other exercise.
+When idle, use `mode observe` and run these commands one at a time. Wait for **Blocked** after the first. Restore the annotation with the second before continuing.
 
 ```text
-dev1 annotate ocirepository payments-2.0.0-dev1 promotion.jaredpricedev.io/managed-
-dev1 annotate ocirepository payments-2.0.0-dev1 promotion.jaredpricedev.io/managed=true
+dev2 annotate ocirepository payments-dev2-cluster-a promotion.jaredpricedev.io/managed-
+dev2 annotate ocirepository payments-dev2-cluster-a promotion.jaredpricedev.io/managed=true
 ```
 
 ### Check immutable history
 
-After a promotion, take a record name from `history`. Replace NAME in the command below. The API should reject the dry run because the specification is immutable.
+Replace NAME with a record from `history`. The API should reject the server-side dry run.
 
 ```text
-dev1 patch promotion NAME --type=merge --dry-run=server -p '{"spec":{"timeout":"7m"}}'
+dev2 patch promotion NAME --type=merge --dry-run=server -p '{"spec":{"timeout":"7m"}}'
 ```
 
 ## Test the remaining safeguards
 
-From a checkout with Go 1.27, run `go test -v ./internal/controller -skip '^TestKubernetesAPI$'`. In the hosted playground use `lab-checks` from the regular terminal. These deterministic controller tests use simulated Kubernetes clients and leave the live clusters alone.
+From a checkout with Go 1.27, run `go test -v ./internal/controller -skip '^TestKubernetesAPI$'`. These deterministic controller tests use simulated Kubernetes clients and leave the live clusters alone.
 
 | Test | What it checks |
 | --- | --- |
@@ -102,8 +104,8 @@ From a checkout with Go 1.27, run `go test -v ./internal/controller -skip '^Test
 | TestRejectUnsafeTargets | An unpinned, unmanaged, stale or conflicting target cannot be patched. |
 | TestStaleConsumerAndRollbackFailure | Stale health cannot pass verification. A rollback that cannot be verified ends in Failed. |
 
-## What this demonstrates
+## Lab boundaries
 
-The lab builds one checkout image per version and loads it into both kind clusters. Each image has its own version file. The controller pins the digest of the dev1 OCI configuration bundle. Flux applies the bundle and Helm deploys the selected image behind a Service with HTTP readiness checks. East and west are namespaces in each cluster.
+The lab builds one image per version, loads it into both nodes and pushes separate OCI bundles with synthetic revision annotations. Flux applies the selected bundle. Each app has HTTP readiness probes. Browser orders go through fixed Kubernetes Service paths. Controller decisions use Flux status. The activity feed is temporary and `history` reads the stored records.
 
-The browser sends test orders through the lab server to fixed Kubernetes Service paths. Promotion and rollback decisions stay with the controller. The activity feed is temporary. Use `history` to see the controller's records. The registry uses plain HTTP on the isolated kind network. Keep the web server private and the kubeconfigs inside the lab.
+The registry uses plain HTTP on the kind network. Keep the kubeconfigs private. The web server has no login of its own. Leave the default loopback binding on a workstation. Only set `LAB_HOST` and `LAB_PORT` behind a private authenticated playground endpoint.

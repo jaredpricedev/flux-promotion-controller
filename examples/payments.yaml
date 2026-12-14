@@ -1,33 +1,28 @@
-# An observer only. No Kustomization or HelmRelease should consume this source.
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: OCIRepository
 metadata:
-  name: payments-2.0.0-dev1-candidate
+  name: payments-dev2-cluster-a-candidate
   namespace: flux-system
 spec:
   interval: 1m
   url: oci://registry.example.com/payments
   ref:
-    tag: 2.0.0-dev1
+    tag: dev2-cluster-a
   secretRef:
     name: registry-reader
 ---
 apiVersion: promotion.jaredpricedev.io/v1alpha1
 kind: PromotionPolicy
 metadata:
-  # This is also the name of the existing pinned primary OCIRepository.
-  name: payments-2.0.0-dev1
+  # The policy name selects the pre-existing, digest-pinned live OCIRepository.
+  name: payments-dev2-cluster-a
   namespace: flux-system
 spec:
   mode: Observe
-  source: payments-2.0.0-dev2
-  candidate: payments-2.0.0-dev1-candidate
-  sourceKustomizations:
-    - payments-dev2-east
-    - payments-dev2-west
-  targetKustomizations:
-    - payments-dev1-east
-    - payments-dev1-west
+  source: payments-dev1-cluster-a
+  candidate: payments-dev2-cluster-a-candidate
+  sourceKustomizations: [payments-dev1-cluster-a]
+  targetKustomizations: [payments-dev2-cluster-a]
   soak: 30m
   healthyFor: 5m
   timeout: 15m

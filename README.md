@@ -1,20 +1,22 @@
 # flux-promotion-controller
 
-A standalone Kubernetes controller for promoting **independently built OCI artifacts** between Flux environments. Run it on the primary management cluster. It watches the backup through a read-only kubeconfig and changes one field on an enrolled primary `OCIRepository` — `spec.ref.digest`.
+A standalone Kubernetes controller for promoting **independently built OCI artifacts** between paired Flux clusters. Run it on the primary management cluster. It watches the backup through a read-only kubeconfig and changes one field on an enrolled primary `OCIRepository` — `spec.ref.digest`.
 
 **Alpha.** This first version covers one backup and one primary per installation. The default policy observes only. The Helm chart grants no OCI write access by default.
 
 ## How it works
 
-Suppose CI builds payments twice from the same commit. It bakes different values into the two artifacts and reuses each environment's tag.
+For a promotion within the development environment, pair `dev1/cluster-a` with `dev2/cluster-a`. Dev1 is the read-only source. The controller runs on dev2 and writes only the enrolled target. CI builds payments twice from the same commit and can bake different configuration into each bundle.
+
+To promote cluster-b independently, give it a separate policy, source, candidate and live pin. Every Kustomization consuming one live source moves when its pin changes. Removing a consumer from the health checks does not isolate it.
 
 ```text
                    Git commit 9a42…
                   /                \
-         dev2 build A            dev1 build B
+         dev1 build A            dev2 build B
               |                       |
        backup source          candidate source     live source
-       follows dev2 tag       follows dev1 tag     pinned to old digest
+       follows dev1 tag       follows dev2 tag     pinned to old digest
               |                       |                  |
        Flux consumers                 |                  |
        healthy for 30m   ──► match revision ──► pin B ──► verify
@@ -26,9 +28,9 @@ The **candidate** is a second, unconsumed Flux source on the primary. Flux handl
 
 Flux reports the upstream manifest digest in [`status.artifact.revision`](https://fluxcd.io/flux/components/source/ocirepositories/#artifact). The separate `status.artifact.digest` hashes Flux's local archive. The controller pins the primary manifest digest even if CI overwrites the tag again.
 
-## Try it in a lab
+## Configure your own pair
 
-Start with one application. See [the example policy and candidate](examples/payments.yaml) and [Helm values](examples/values.yaml). All names, registry URLs and credentials in these examples are placeholders.
+For a disposable environment, start with [the two-cluster lab](test/e2e/LAB.md). For an existing pair, start with one application. See [the example policy and candidate](examples/payments.yaml) and [Helm values](examples/values.yaml). All names, registry URLs and credentials in these examples are placeholders.
 
 ### 1. Check the inputs
 
@@ -40,7 +42,7 @@ Start with one application. See [the example policy and candidate](examples/paym
 Inspect the backup and candidate sources with the appropriate context. Look for artifact revisions with different digests and matching Git annotations.
 
 ```sh
-kubectl -n flux-system get ocirepository payments-2.0.0-dev2 --context dev2 \
+kubectl -n flux-system get ocirepository payments-dev1-cluster-a --context dev1 \
   -o jsonpath='{.status.artifact.revision}{" "}{.status.artifact.metadata.org\.opencontainers\.image\.revision}{"\n"}'
 ```
 
@@ -52,14 +54,14 @@ The live source must have the policy's name and the annotation below. For a new 
 
 ```yaml
 metadata:
-  name: payments-2.0.0-dev1
+  name: payments-dev2-cluster-a
   namespace: flux-system
   annotations:
     promotion.jaredpricedev.io/managed: "true"
 spec:
   url: oci://registry.example.com/payments
   ref:
-    tag: 2.0.0-dev1
+    tag: dev2-cluster-a
     digest: "sha256:<known-good-primary-manifest-digest>"
 ```
 
@@ -76,12 +78,12 @@ docker build -t registry.example.com/platform/flux-promotion-controller:dev .
 For two clusters, give the backup reader only `get` on the required OCIRepositories, Kustomizations and inventory HelmReleases in their respective namespaces. Mount a trusted self-contained kubeconfig. Use embedded CA and credentials, and restart the controller after rotating the Secret. Omit `sourceKubeconfigSecret` for a single-cluster lab with separate sources.
 
 ```sh
-kubectl --context dev1 -n flux-system create secret generic dev2-reader \
-  --from-file=kubeconfig=/path/to/dev2-readonly.kubeconfig
+kubectl --context dev2 -n flux-system create secret generic dev1-reader \
+  --from-file=kubeconfig=/path/to/dev1-readonly.kubeconfig
 helm upgrade --install fpc ./charts/flux-promotion-controller \
-  --kube-context dev1 -n flux-system -f examples/values.yaml
-kubectl --context dev1 apply -f examples/payments.yaml
-kubectl --context dev1 -n flux-system get promotionpolicies -w
+  --kube-context dev2 -n flux-system -f examples/values.yaml
+kubectl --context dev2 apply -f examples/payments.yaml
+kubectl --context dev2 -n flux-system get promotionpolicies -w
 ```
 
 Adapt the examples first. The release namespace determines which policies the controller watches. `helmReleaseNamespaces` grants read access to local HelmReleases in additional namespaces. No application Secret reads are required. Run one installation per namespace. Replicas use a Kubernetes Lease for leader election.
@@ -89,8 +91,8 @@ Adapt the examples first. The release namespace determines which policies the co
 ### 4. Review and enable one application
 
 ```sh
-kubectl --context dev1 -n flux-system describe promotionpolicy payments-2.0.0-dev1
-kubectl --context dev1 -n flux-system get promotions
+kubectl --context dev2 -n flux-system describe promotionpolicy payments-dev2-cluster-a
+kubectl --context dev2 -n flux-system get promotions
 ```
 
 `Current` means the live source already has the candidate digest. A new matching build progresses through `Soaking` to `Observing`. When ready, put the **exact live source name** in `writableTargets` in your Helm values and upgrade the chart. Choose the mode in the policy.
@@ -113,33 +115,34 @@ Use protected Git review or restricted Kubernetes RBAC for policy changes. Anyon
 
 ## Development
 
-Go 1.27, Helm 3 and Make are required for all checks.
+This is a [Kubebuilder](https://book.kubebuilder.io/) Go v4 project. The [PROJECT](PROJECT) file records the two namespaced APIs. The [manager](cmd/main.go) runs one [PromotionPolicy reconciler](internal/controller/promotionpolicy_controller.go). It owns the immutable Promotion specifications and advances their status. The records require no second reconciler.
+
+Use Go 1.27, Make and Helm 3. The Makefile pins the generator, Kustomize and envtest tools under `bin/`. Kubebuilder 4.16.0 is needed only for scaffolding. Run `make help` for the target list.
 
 ```sh
-make generate       # regenerate API deep copies and chart CRDs
-make build
-make test
-make lint
+make generate manifests    # DeepCopy methods, RBAC and CRDs
+make build test lint
+make verify-scaffold  # create and compile a throwaway API with the Kubebuilder CLI
 go test -race ./...
-KUBEBUILDER_ASSETS=/path/to/envtest/bin make integration
+make integration
+make build-installer IMG=registry.example.com/platform/flux-promotion-controller:dev
 ```
 
-The integration test starts a disposable Kubernetes API server and etcd, loads the generated CRDs and upstream Flux CRDs, and simulates Flux status updates. It never contacts your clusters. Use [envtest binaries](https://book.kubebuilder.io/reference/envtest.html) for Kubernetes 1.36. On chart upgrades, apply updated CRDs separately because Helm installs resources in `crds/` only on first installation.
+The integration test starts a disposable API server and etcd, installs the generated and upstream Flux CRDs, and simulates Flux status updates. It fetches Kubernetes 1.37 test binaries unless you supply `KUBEBUILDER_ASSETS`. The canonical CRDs are under `config/crd/bases/`. Generation copies them to the chart and lint checks for drift. On upgrades apply any updated CRDs separately, as Helm installs the chart's CRDs only on first installation.
 
-### Interactive two-cluster lab
+### Using Kustomize
 
-Run `make lab` for a [guided dev2 → dev1 lab](test/e2e/LAB.md). Use the tools listed below with Python 3.11 or newer. Open the Relay Coffee URL printed by the script. Select east or west and try a test checkout. Each receipt shows the version baked into the running container and the pod that answered.
+`make install` installs only the CRDs. `make deploy IMG=...` installs the manager and CRDs into a cluster with an existing `flux-system` namespace. `make build-installer` produces `dist/install.yaml` without editing checked-in manifests. The default Role is namespace-scoped and grants no OCI patches. Select either this installation or Helm for a given namespace.
 
-At the prompt, run `manual`, then `approve` once the candidate qualifies. Once both dev1 regions verify, run `fail` to watch a partial rollout and rollback. Use `order dev1 east` for a receipt in the terminal or `k9s dev1` to inspect pods if K9s is installed. Type `help` for all commands. Exiting stops the web server and removes both temporary clusters.
+For a remote source, mount its read-only kubeconfig and supply `--source-kubeconfig`. Add named patch access only for the live targets and grant `get` on HelmReleases in each additional inventory namespace. The [lab overlay](config/overlays/kind/kustomization.yaml) and [installation script](test/e2e/kind.sh) demonstrate these changes. Review the [sample policy](config/samples/promotion_v1alpha1_promotionpolicy.yaml) and adapt it before use.
 
-### Two-cluster test
+`make undeploy` removes the Kustomize manager and RBAC, retaining policies, CRDs and history. **Deleting the CRDs with `make uninstall` also deletes all promotion policies and history.** Neither command deletes the Flux namespace.
 
-Run `make e2e` with a local Docker daemon capable of running kind, an IPv4 kind network, Bash, kind, kubectl, the Flux CLI, Helm 3 and Python 3. The [test](test/e2e/kind.sh) builds this checkout and creates two temporary kind clusters with separate kubeconfigs. It installs the Flux source, Kustomize and Helm controllers on each. The promotion controller runs on dev1 with the chart's RBAC and a short-lived read-only dev2 credential. The test registry uses plain HTTP on the kind network and a random loopback port.
+### Interactive lab and end-to-end test
 
-The [scenario](test/e2e/scenario.py) publishes separate OCI builds with synthetic Git revisions. East and west are namespaces on each management cluster. Each Helm release deploys a checkout service with an HTTP readiness probe. The test checks the Flux resources, the version returned by each service and sample order receipts in three cases.
+Use Docker with an IPv4 kind network, kind, kubectl, Flux CLI, Helm 3, Bash and Python 3.11+. K9s is optional. The lab uses a local HTTP registry and synthetic Git revisions. Each real kind cluster runs the Flux source, Kustomize and Helm controllers. The controller runs only on dev2 and reads dev1 with a short-lived service account token.
 
-1. Moving the dev1 tag alone leaves both dev1 releases on the initial digest.
-2. A matching dev2 revision starts a 45-second soak. Dev1 then deploys its own digest and verifies both releases.
-3. A deliberate Helm rendering error in dev1 west triggers a timeout. Both regions must return to the previous build, and the failed digest must be blocked from automatic retry.
+- Run `make lab` for the [guided dev1/cluster-a → dev2/cluster-a demo](test/e2e/LAB.md) using Helm. Open Relay Coffee, run `manual`, wait for `AwaitingApproval`, then `approve`. Once verified, use `fail` to test rollback. Exiting removes the temporary resources.
+- Run `make test-e2e` (also `make e2e`) for the automated Kustomize installation. The [scenario](test/e2e/scenario.py) checks mismatched revisions, manual approval, the destination pin, a deliberate Helm error, verified rollback and suppression of another attempt at the failed digest. It sends checkout requests and checks that the cluster-b control keeps its original pin and pods.
 
-The script removes its clusters, registry, temporary credentials and test images on exit. Remote workload clusters and production registry retention remain outside the scope of this test.
+The two kind clusters form the A pair. Cluster-b is a separate namespace and policy in this lab. The test does not provision a second physical pair or exercise production registry retention.

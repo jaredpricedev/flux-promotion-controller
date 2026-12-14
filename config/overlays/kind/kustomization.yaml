@@ -1,5 +1,5 @@
 resources:
-- ../config/default
+- ../../default
 patches:
 - target:
     kind: Deployment

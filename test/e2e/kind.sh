@@ -105,9 +105,9 @@ if [[ "$mode" = lab ]]; then
 else
     # Exercise the Kubebuilder installer. The overlay is local to the disposable lab.
     cp -R "$root/config" config
-    cp -R "$root/test/e2e/overlay" overlay
-    printf '\nimages:\n- name: controller\n  newName: %s\n  newTag: dev\n' "$id" >> overlay/kustomization.yaml
-    kubectl apply -k overlay
+    overlay=config/overlays/kind
+    printf '\nimages:\n- name: controller\n  newName: %s\n  newTag: dev\n' "$id" >> "$overlay/kustomization.yaml"
+    kubectl apply -k "$overlay"
     sa=flux-promotion-controller-manager
     for site in cluster-a cluster-b; do
         kubectl -n "$site" create role fpc --verb=get --resource=helmreleases.helm.toolkit.fluxcd.io
