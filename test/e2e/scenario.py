@@ -12,10 +12,17 @@ from pathlib import Path
 run = Path.cwd()
 prefix = "e2e"
 source = "flux-system"
-app = "payments-2.0.0-"
-target = app + "dev1"
+sites = ["cluster-a", "cluster-b"]
+primary, control = sites
+
+
+def name(cluster, site=primary):
+    return f"payments-dev{cluster}-{site}"
+
+
+upstream = name(1)
+target = name(2)
 candidate = target + "-candidate"
-regions = ["east", "west"]
 read = os.environ["REGISTRY_READ"]
 write = os.environ["REGISTRY_WRITE"]
 
@@ -72,7 +79,7 @@ def revision(build):
 
 
 APP_DIR = Path(__file__).with_name("app")
-CHART_VERSION = "1.1.1"
+CHART_VERSION = "1.2.0"
 IMAGE = f"payments-web-{write.split(':')[-1]}"
 
 
@@ -85,7 +92,9 @@ def load_app(build):
         return
     image = f"{IMAGE}:{build}"
     log("Building", image)
-    command("docker", "build", "--build-arg", f"VERSION={build}", "-t", image, str(APP_DIR))
+    command(
+        "docker", "build", "--build-arg", f"VERSION={build}", "-t", image, str(APP_DIR)
+    )
     for cluster in (1, 2):
         context = kubectl(cluster, "config", "current-context")
         if not context.startswith("kind-"):
@@ -97,9 +106,9 @@ def load_app(build):
 
 def payments(cluster, region, order=None):
     # The fixed Service proxy path keeps the Kubernetes API off the browser.
-    if cluster not in (1, 2) or region not in regions:
+    if cluster not in (1, 2) or region not in sites:
         raise ValueError("Unknown region")
-    path = f"/api/v1/namespaces/cluster-{region}/services/payments:8080/proxy/"
+    path = f"/api/v1/namespaces/{region}/services/payments:8080/proxy/"
     if order is not None:
         result = kubectl(
             cluster,
@@ -112,38 +121,45 @@ def payments(cluster, region, order=None):
             data=json.dumps(order),
         )
     else:
-        result = kubectl(cluster, "get", "--raw", path + "version", "--request-timeout=4s")
+        result = kubectl(
+            cluster, "get", "--raw", path + "version", "--request-timeout=4s"
+        )
     return json.loads(result)
 
 
-def push(cluster, build, fail=False, *, annotation=None):
+def push(cluster, build, fail=False, *, annotation=None, site=primary):
     load_app(build)
-    name = "dev" + str(cluster)
-    directory = run / "artifacts" / (name + "-" + build + ("-broken" if fail else ""))
-    for region in regions:
-        (directory / region).mkdir(parents=True, exist_ok=True)
+    env = f"dev{cluster}"
+    directory = run / "artifacts" / f"{env}-{site}-{build}-{'bad' if fail else 'good'}"
+    directory.mkdir(parents=True, exist_ok=True)
+    # The checkout can start serving while the independent release check fails.
+    # Both HelmReleases are in this site's inventory, never the sibling's.
+    for release in ("payments", "payments-check"):
         values = {
             "build": build,
-            "environment": name,
-            "region": region,
-            "broken": bool(fail and region == "west"),
+            "environment": env,
+            "region": site,
+            "checkOnly": release == "payments-check",
+            "broken": fail and release == "payments-check",
         }
         spec = {
-            "chartRef": {"kind": "OCIRepository", "name": "payments-chart", "namespace": source},
+            "chartRef": {
+                "kind": "OCIRepository",
+                "name": "payments-chart",
+                "namespace": source,
+            },
             "interval": "2m",
             "timeout": "2m",
             "values": values,
         }
-        hr = resource(
-            "HelmRelease", "helm.toolkit.fluxcd.io/v2", "payments", spec, "cluster-" + region
-        )
-        (directory / region / "release.yaml").write_text(json.dumps(hr))
+        obj = resource("HelmRelease", "helm.toolkit.fluxcd.io/v2", release, spec, site)
+        (directory / (release + ".yaml")).write_text(json.dumps(obj))
     git_revision = annotation or revision(build)
     result = command(
         "flux",
         "push",
         "artifact",
-        f"oci://{write}/{prefix}/payments:2.0.0-{name}",
+        f"oci://{write}/{prefix}/payments:{env}-{site}",
         "--insecure-registry",
         "--path",
         str(directory),
@@ -154,7 +170,15 @@ def push(cluster, build, fail=False, *, annotation=None):
         "json",
     )
     digest = json.loads(result)["digest"]
-    log("Pushed", name, build, "broken-west" if fail else "good", digest, git_revision)
+    log(
+        "Pushed",
+        env,
+        site,
+        build,
+        "broken check" if fail else "good",
+        digest,
+        git_revision,
+    )
     return digest
 
 
@@ -163,7 +187,12 @@ def repository(name, tag, digest=None, chart=False):
     if digest:
         ref["digest"] = digest
     spec = {
-        "url": "oci://" + read + "/" + prefix + "/payments" + ("-chart" if chart else ""),
+        "url": "oci://"
+        + read
+        + "/"
+        + prefix
+        + "/payments"
+        + ("-chart" if chart else ""),
         "ref": ref,
         "insecure": True,
         "interval": "2m" if (chart or digest) else "20s",
@@ -202,47 +231,53 @@ def publish_chart():
 
 def bootstrap(mode="Automatic"):
     publish_chart()
-    old = push(1, "initial")
-    push(2, "initial")
-    for cluster in (2, 1):
-        name = "dev" + str(cluster)
-        resources = [
-            repository("payments-chart", CHART_VERSION, chart=True),
-            repository(app + name, "2.0.0-" + name, old if cluster == 1 else None),
-        ]
-        if cluster == 1:
-            resources.append(repository(candidate, "2.0.0-dev1"))
-        for region in regions:
+    pins = {}
+    for cluster in (1, 2):
+        resources = [repository("payments-chart", CHART_VERSION, chart=True)]
+        for site in sites:
+            digest = push(cluster, "initial", site=site)
+            label = name(cluster, site)
+            tag = f"dev{cluster}-{site}"
+            resources.append(repository(label, tag, digest if cluster == 2 else None))
+            if cluster == 2:
+                pins[site] = digest
+                resources.append(repository(label + "-candidate", tag))
             resources.append(
                 resource(
                     "Kustomization",
                     "kustomize.toolkit.fluxcd.io/v1",
-                    "payments-" + name + "-" + region,
+                    label,
                     {
                         "interval": "2m",
                         "prune": True,
-                        "path": "./" + region,
-                        "sourceRef": {"kind": "OCIRepository", "name": app + name},
+                        "path": "./",
+                        "sourceRef": {"kind": "OCIRepository", "name": label},
                     },
                 )
             )
         log(create(cluster, resources))
-    spec = {
-        "mode": mode,
-        "source": app + "dev2",
-        "candidate": candidate,
-        "sourceKustomizations": ["payments-dev2-" + x for x in regions],
-        "targetKustomizations": ["payments-dev1-" + x for x in regions],
-        "soak": "45s",
-        "healthyFor": "15s",
-        "timeout": "2m",
-    }
-    log(
-        create(
-            1, [resource("PromotionPolicy", "promotion.jaredpricedev.io/v1alpha1", target, spec)]
+    policies = []
+    for site in sites:
+        spec = {
+            "mode": mode if site == primary else "Observe",
+            "source": name(1, site),
+            "candidate": name(2, site) + "-candidate",
+            "sourceKustomizations": [name(1, site)],
+            "targetKustomizations": [name(2, site)],
+            "soak": "45s",
+            "healthyFor": "15s",
+            "timeout": "2m",
+        }
+        policies.append(
+            resource(
+                "PromotionPolicy",
+                "promotion.jaredpricedev.io/v1alpha1",
+                name(2, site),
+                spec,
+            )
         )
-    )
-    return old
+    log(create(2, policies))
+    return pins
 
 
 def wait_for(what, check, timeout=350):
@@ -262,9 +297,9 @@ def wait_for(what, check, timeout=350):
     raise TimeoutError(f"{what}: {last}")
 
 
-def policy(phase, msg="", digest=None):
+def policy(phase, msg="", digest=None, site=primary):
     def check():
-        state = get(1, "ppol", target).get("status", {})
+        state = get(2, "ppol", name(2, site)).get("status", {})
         cond = state.get("phase", "") + " " + state.get("message", "")
         return state.get("phase") == phase and msg in cond and (
             digest is None or state.get("candidateDigest") == digest
@@ -273,16 +308,16 @@ def policy(phase, msg="", digest=None):
     wait_for("policy", check)
 
 
-def assert_pin(expected):
-    obj = get(1, "ocirepository", target)
+def assert_pin(expected, site=primary):
+    obj = get(2, "ocirepository", name(2, site))
     spec = obj["spec"]
     assert spec["ref"]["digest"] == expected and not spec.get("suspend", False), spec
-    log("pin confirmed", expected)
+    log("dev2", site, "pin confirmed", expected)
 
 
-def verify(cluster, build, locations=regions):
+def verify(cluster, build, locations=sites):
     def check(region):
-        ns = "cluster-" + region
+        ns = region
         cm = get(cluster, "cm", "payments-runtime", ns)["data"]
         hr = get(cluster, "hr", "payments", ns)
         conditions = hr.get("status", {}).get("conditions", [])
@@ -307,14 +342,20 @@ def verify(cluster, build, locations=regions):
         wait_for(f"dev{cluster} {region}", lambda r=region: check(r))
         receipt = payments(cluster, region, {"item": "Flat white", "count": 2})
         assert receipt["version"] == build and receipt["cents"] == 900, receipt
-        assert receipt["region"] == region and receipt["environment"] == f"dev{cluster}", receipt
+        assert (
+            receipt["region"] == region and receipt["environment"] == f"dev{cluster}"
+        ), receipt
         log("Checkout", receipt["receipt"], receipt["pod"], receipt["version"])
 
 
 def check_promotion(digest, phase, previous, backup):
     def check():
-        runs = json.loads(kubectl(1, "get", "promotions", "-ojson"))["items"]
-        active = [p for p in runs if p["spec"]["digest"] == digest]
+        runs = json.loads(kubectl(2, "get", "promotions", "-ojson"))["items"]
+        active = [
+            p
+            for p in runs
+            if p["spec"]["target"] == target and p["spec"]["digest"] == digest
+        ]
         if not active:
             return False, "waiting for promotion"
         assert len(active) == 1
@@ -323,7 +364,10 @@ def check_promotion(digest, phase, previous, backup):
         assert p["spec"]["sourceDigest"] == backup
         state = p.get("status", {})
         actual = state.get("phase")
-        if actual in ("Failed", "Superseded", "Verified", "RolledBack") and actual != phase:
+        if (
+            actual in ("Failed", "Superseded", "Verified", "RolledBack")
+            and actual != phase
+        ):
             raise AssertionError(f"Expected {phase}, got {state}")
         return actual == phase, str([actual, state.get("message")])
 
@@ -331,58 +375,92 @@ def check_promotion(digest, phase, previous, backup):
 
 
 def run_tests():
-    old = bootstrap()
-    policy("Current")
-    verify(1, "initial")
-    verify(2, "initial")
+    pins = bootstrap("Manual")
+    for site in sites:
+        policy("Current", site=site)
+    for n in (1, 2):
+        verify(n, "initial")
+    siblings = {n: payments(n, control) for n in (1, 2)}
 
-    # Move only the primary tag. The mismatch must leave both deployments alone.
-    good = push(1, "release1")
+    def isolated():
+        assert_pin(pins[control], control)
+        for n in (1, 2):
+            assert payments(n, control) == siblings[n], "sibling pod or version changed"
+        assert not get(1, "ocirepository", upstream)["spec"]["ref"].get("digest")
+        runs = json.loads(kubectl(2, "get", "promotions", "-ojson"))["items"]
+        assert all(r["spec"]["target"] == target for r in runs)
+        log("Control unchanged", siblings[2]["pod"])
+
+    # A dev2-only change cannot qualify. Approve the dev2 manifest only after
+    # the matching dev1 revision has completed its soak.
+    good = push(2, "v1.0.1")
     policy("Waiting", "both builds", good)
-    assert_pin(old)
-    verify(1, "initial")
-    backup = push(2, "release1")
-    assert backup != good, "fixtures must have different manifest digests"
-    verify(2, "release1")
+    assert_pin(pins[primary])
+    backup = push(1, "v1.0.1")
+    assert backup != good
+    verify(1, "v1.0.1", [primary])
     policy("Soaking", "", good)
-    assert_pin(old)
-    check_promotion(good, "Verified", old, backup)
-    verify(1, "release1")
+    policy("AwaitingApproval", "", good)
+    assert_pin(pins[primary])
+    isolated()
+    kubectl(
+        2,
+        "patch",
+        "ppol",
+        target,
+        "--type=merge",
+        "-p",
+        json.dumps({"spec": {"approvedDigest": good}}),
+    )
+    check_promotion(good, "Verified", pins[primary], backup)
+    verify(2, "v1.0.1", [primary])
     assert_pin(good)
+    isolated()
 
-    # Same commit, but the dev1 west chart now fails at render time.
-    bad = push(1, "release2", True)
-    second = push(2, "release2")
-    verify(2, "release2")
+    bad = push(2, "v1.0.2", True)
+    second = push(1, "v1.0.2")
+    kubectl(
+        2,
+        "patch",
+        "ppol",
+        target,
+        "--type=merge",
+        "-p",
+        json.dumps({"spec": {"approvedDigest": None, "mode": "Automatic"}}),
+    )
+    verify(1, "v1.0.2", [primary])
     check_promotion(bad, "Verifying", good, second)
     assert_pin(bad)
 
     def broken():
-        hr = get(1, "hr", "payments", "cluster-west")
-        state = str(
-            [
-                (c["type"], c["status"], c["reason"])
+        hr = get(2, "hr", "payments-check", primary)
+        ready = next(
+            (
+                c
                 for c in hr.get("status", {}).get("conditions", [])
-            ]
+                if c["type"] == "Ready"
+            ),
+            {},
         )
-        return hr["spec"]["values"]["broken"] and any(
-            c["type"] == "Ready"
-            and c["status"] == "False"
-            and "deliberate west failure" in c.get("message", "")
-            for c in hr.get("status", {}).get("conditions", [])
-        ), state
+        return (
+            hr["spec"]["values"]["broken"]
+            and ready.get("status") == "False"
+            and "deliberate verification failure" in ready.get("message", "")
+        ), ready.get("reason", "Pending")
 
     wait_for("intentional Helm error", broken)
-    verify(1, "release2", ["east"])
-    assert payments(1, "west")["version"] == "release1", (
-        "failed region should keep serving the prior version"
-    )
+    verify(2, "v1.0.2", [primary])
+    isolated()
     check_promotion(bad, "RolledBack", good, second)
     assert_pin(good)
-    verify(1, "release1")
+    verify(2, "v1.0.1", [primary])
+    verify(1, "v1.0.2", [primary])
     policy("Blocked", "already attempted", bad)
     assert_pin(good)
-    log("PASS: mismatch, soak, promotion, failure, verified rollback, retry suppression")
+    isolated()
+    log(
+        "PASS: dev1/cluster-a -> dev2/cluster-a, mismatch, manual promotion, rollback, retry suppression, cluster-b isolation"
+    )
 
 
 if __name__ == "__main__":

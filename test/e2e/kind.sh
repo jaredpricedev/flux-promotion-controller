@@ -45,13 +45,13 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 docker build -t "$image" "$root"
-for env in dev2 dev1; do
+for env in dev1 dev2; do
     mkdir "$env"
     export KUBECONFIG="$work/$env/config"
-    kind create cluster --name "$id-$env" --kubeconfig "$KUBECONFIG" --wait 3m
-    clusters+=("$id-$env")
+    kind create cluster --name "$id-$env-cluster-a" --kubeconfig "$KUBECONFIG" --wait 3m
+    clusters+=("$id-$env-cluster-a")
     flux install --components=source-controller,kustomize-controller,helm-controller --timeout=5m
-    for region in east west; do kubectl create namespace "cluster-$region"; done
+    for site in cluster-a cluster-b; do kubectl create namespace "$site"; done
 done
 # Use bridge addresses from inside the pods. Only expose the test registry on loopback.
 bridge_ip() { docker inspect -f '{{(index .NetworkSettings.Networks "kind").IPAddress}}' "$1"; }
@@ -60,9 +60,9 @@ REGISTRY_WRITE=$(docker port "$registry" 5000/tcp)
 REGISTRY_READ="$(bridge_ip "$registry"):5000"
 
 export REGISTRY_WRITE REGISTRY_READ
-export KUBECONFIG="$work/dev2/config"
+export KUBECONFIG="$work/dev1/config"
 kubectl -n flux-system create serviceaccount fpc
-for ns in flux-system cluster-east cluster-west; do
+for ns in flux-system cluster-a cluster-b; do
     resources=helmreleases.helm.toolkit.fluxcd.io
     if [[ "$ns" = flux-system ]]; then
         resources=ocirepositories.source.toolkit.fluxcd.io,kustomizations.kustomize.toolkit.fluxcd.io
@@ -70,7 +70,7 @@ for ns in flux-system cluster-east cluster-west; do
     kubectl -n "$ns" create role fpc --verb=get --resource="$resources"
     kubectl -n "$ns" create rolebinding fpc --role=fpc --serviceaccount=flux-system:fpc
 done
-server=$(bridge_ip "$id-dev2-control-plane")
+server=$(bridge_ip "$id-dev1-cluster-a-control-plane")
 ca=$(kubectl config view --minify --raw -o jsonpath='{.clusters[0].cluster.certificate-authority-data}')
 duration=1h
 if [[ "$mode" = lab ]]; then duration=12h; fi
@@ -78,12 +78,12 @@ token=$(kubectl -n flux-system create token fpc --duration="$duration")
 cat >reader.yaml <<YAML
 apiVersion: v1
 kind: Config
-current-context: dev2
+current-context: dev1
 contexts:
-- name: dev2
-  context: {cluster: dev2, user: fpc}
+- name: dev1
+  context: {cluster: dev1, user: fpc}
 clusters:
-- name: dev2
+- name: dev1
   cluster:
     server: https://$server:6443
     certificate-authority-data: $ca
@@ -94,18 +94,44 @@ users:
 YAML
 unset token
 
-export KUBECONFIG="$work/dev1/config"
-kind load docker-image "$image" --name "$id-dev1"
-kubectl -n flux-system create secret generic dev2-reader --from-file=kubeconfig=reader.yaml
-helm install fpc "$root/charts/flux-promotion-controller" -n flux-system --wait \
-    --set "image.repository=$id" --set image.tag=dev --set sourceKubeconfigSecret=dev2-reader \
-    --set 'helmReleaseNamespaces={cluster-east,cluster-west}' --set 'writableTargets={payments-2.0.0-dev1}'
+export KUBECONFIG="$work/dev2/config"
+kind load docker-image "$image" --name "$id-dev2-cluster-a"
+kubectl -n flux-system create secret generic dev1-reader --from-file=kubeconfig=reader.yaml
+if [[ "$mode" = lab ]]; then
+    helm install fpc "$root/charts/flux-promotion-controller" -n flux-system --wait \
+        --set "image.repository=$id" --set image.tag=dev --set sourceKubeconfigSecret=dev1-reader \
+        --set 'helmReleaseNamespaces={cluster-a,cluster-b}' --set 'writableTargets={payments-dev2-cluster-a}'
+    sa=fpc
+else
+    # Exercise the Kubebuilder installer. The overlay is local to the disposable lab.
+    cp -R "$root/config" config
+    cp -R "$root/test/e2e/overlay" overlay
+    printf '\nimages:\n- name: controller\n  newName: %s\n  newTag: dev\n' "$id" >> overlay/kustomization.yaml
+    kubectl apply -k overlay
+    sa=flux-promotion-controller-manager
+    for site in cluster-a cluster-b; do
+        kubectl -n "$site" create role fpc --verb=get --resource=helmreleases.helm.toolkit.fluxcd.io
+        kubectl -n "$site" create rolebinding fpc --role=fpc --serviceaccount="flux-system:$sa"
+    done
+    kubectl -n flux-system rollout status "deployment/$sa" --timeout=120s
+fi
+# Both installs limit patches to the single live target. The sibling is observable only.
+can_patch() {
+    kubectl -n flux-system auth can-i patch "ocirepositories.source.toolkit.fluxcd.io/$1" \
+        --as="system:serviceaccount:flux-system:$sa"
+}
+can_patch payments-dev2-cluster-a
+for denied in payments-dev2-cluster-b payments-dev2-cluster-a-candidate; do
+    answer=$(can_patch "$denied" || true)
+    [[ "$answer" = no ]] || { echo "Unexpected patch permission for $denied" >&2; exit 1; }
+done
 if [[ "$mode" = lab ]]; then
     export PYTHONPATH="$root/test/e2e"
     python3 -B - <<'PYTHON'
 import scenario
 scenario.bootstrap(mode="Observe")
-scenario.policy("Current")
+for site in scenario.sites:
+    scenario.policy("Current",site=site)
 for cluster in (2, 1):
     scenario.verify(cluster, "initial")
 PYTHON

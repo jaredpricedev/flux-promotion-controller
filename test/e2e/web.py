@@ -13,27 +13,36 @@ from urllib.parse import urlsplit
 import scenario as s
 
 PAGE = Path(__file__).with_name("index.html")
-ROUTES = {f"/orders/dev{n}/{region}": (n, region) for n in (2, 1) for region in s.regions}
+ROUTES = {f"/orders/dev{n}/{region}": (n, region) for n in (1, 2) for region in s.sites}
 snapshot = b'{"apps":{}}'
 
 
 def releases(n):
-    items = json.loads(s.kubectl(n, "get", "helmreleases", "-A", "-ojson", "--request-timeout=5s"))[
-        "items"
-    ]
-    result = {}
+    items = json.loads(
+        s.kubectl(n, "get", "helmreleases", "-A", "-ojson", "--request-timeout=5s")
+    )["items"]
+    health = {}
     for item in items:
-        if item["metadata"]["name"] == "payments":
-            conditions = item.get("status", {}).get("conditions", [])
-            ready = next((c for c in conditions if c["type"] == "Ready"), {})
-            result[item["metadata"]["namespace"]] = (
-                ready.get("reason", "Pending") if ready.get("status") != "True" else "Ready"
-            )
+        meta = item["metadata"]
+        if meta["name"] not in ("payments", "payments-check"):
+            continue
+        conditions = item.get("status", {}).get("conditions", [])
+        ready = next((c for c in conditions if c["type"] == "Ready"), {})
+        reason = (
+            "Ready" if ready.get("status") == "True" else ready.get("reason", "Pending")
+        )
+        health.setdefault(meta["namespace"], {})[meta["name"]] = reason
+    result = {}
+    for site, releases in health.items():
+        check = releases.get("payments-check", "Pending")
+        result[site] = (
+            check if check != "Ready" else releases.get("payments", "Pending")
+        )
     return result
 
 
 def policy():
-    p = s.get(1, "ppol", s.target)
+    p = s.get(2, "ppol", s.target)
     status = p.get("status", {})
     return {
         "phase": status.get("phase", "Pending"),
@@ -73,15 +82,23 @@ def monitor():
             for (n, region), task in sites.items():
                 name = f"dev{n}/{region}"
                 serving = result(task, {})
-                if serving.get("region") != region or serving.get("environment") != f"dev{n}":
+                if (
+                    serving.get("region") != region
+                    or serving.get("environment") != f"dev{n}"
+                ):
                     serving = {}
-                serving["helm"] = result(helm[n], {}).get("cluster-" + region, "Unknown")
+                serving["helm"] = result(helm[n], {}).get(region, "Unknown")
                 apps[name] = serving
                 version = serving.get("version")
                 if version and versions.get(name) != version:
                     if name in versions:
                         changes.appendleft(
-                            {"at": now, "name": name, "before": versions[name], "after": version}
+                            {
+                                "at": now,
+                                "name": name,
+                                "before": versions[name],
+                                "after": version,
+                            }
                         )
                     versions[name] = version
             snapshot = json.dumps(

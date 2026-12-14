@@ -39,7 +39,7 @@ h2.env{font-size:36px;line-height:1.18;letter-spacing:-1.7px;margin-top:3px}
 .zone{width:100%;background:#fff;border:1px solid var(--line);padding:12px 13px;margin-bottom:8px;border-radius:11px;gap:9px;transition:background .2s}
 .zone:hover{border-color:var(--accent)}
 .zone[aria-pressed=true]{border:1.5px solid var(--accent);padding:11.5px 12.5px;background:var(--soft);box-shadow:inset 0 0 0 .5px var(--accent)}
-.zone b{display:flex;align-items:center;gap:9px;text-transform:capitalize;font-weight:620;font-size:14px;min-width:60px}
+.zone b{display:flex;align-items:center;gap:9px;font-weight:620;font-size:14px;min-width:85px}
 .zone b:before{content:"";width:12px;height:12px;border-radius:50%;border:1px solid #92a399;background:white}
 .zone[aria-pressed=true] b:before{background:var(--accent);border-color:var(--accent);box-shadow:inset 0 0 0 3px white}
 .version{font:700 18px var(--mono);letter-spacing:-.5px;word-break:break-word}
@@ -79,7 +79,7 @@ footer{color:var(--muted);font-size:12px;margin-top:12px}
 </nav></header>
 <main class="wrap">
 <h1>Live checkouts</h1>
-<p>Compare the running versions. Pick a region and place a test order to see which pod serves it.</p>
+<p>Promote cluster-a from dev1 to dev2. Place test orders on either side and compare with cluster-b, the unchanged control.</p>
 <div id="phaseLine" class="spread" aria-live="polite"><div><span id="mode">Flux</span><span id="phase">Reading policy…</span></div><div id="info"></div></div>
 <div class="pair"></div>
 <section class="ledger"><div class="spread"><h2>Release activity</h2><small>Latest changes · UTC</small></div><ul id="changes"></ul></section>
@@ -131,7 +131,7 @@ footer{color:var(--muted);font-size:12px;margin-top:12px}
 <template id="card"><article class="card">
  <div class="card-head"><div class="role"></div><h2 class="env"></h2><svg class="art" aria-hidden="true"><use></use></svg></div>
  <div class="card-body">
- <div class="spread legend"><span>Region</span><span>Serving version</span><span>Helm</span></div>
+ <div class="spread legend"><span>Site</span><span>Serving version</span><span>Helm</span></div>
  <div class="zones"></div>
  <div class="pod"></div><hr>
  <div class="order"><select></select><div class="counter"><button class="less" aria-label="Decrease quantity">−</button><output>1</output><button class="more" aria-label="Increase quantity">+</button></div></div>
@@ -147,12 +147,12 @@ let snapshot, online=false, lastUpdate=0;
 function card(env){
  const el=find('#card').content.firstElementChild.cloneNode(true), $=q=>find(q,el);
  $('.env').textContent=env;
- $('.role').textContent=env==='dev2'?'Source cluster':'Primary cluster';
- $('use').setAttribute('href',env==='dev2'?'#mug':'#glass');
- let selected='east', count=1, busy=false, lastMenu='';
+ $('.role').textContent=env==='dev1'?'Source cluster':'Target cluster';
+ $('use').setAttribute('href',env==='dev1'?'#mug':'#glass');
+ let selected='cluster-a', count=1, busy=false, lastMenu='';
  const select=$('select'), pay=$('.pay'), receipt=$('.receipt'), zones={};
  select.setAttribute('aria-label',env+' drink');
- for(const region of ['east','west']){
+ for(const region of ['cluster-a','cluster-b']){
    const b=document.createElement('button');
    b.className='zone';
    b.innerHTML='<b>'+region+'</b><span class="version">…</span><span class="health">…</span>';
@@ -197,13 +197,13 @@ function card(env){
      if(!res.ok)throw Error();
      const r=await res.json();
      receipt.textContent='✓ '+r.count+' × '+r.item+' · '+money(r.cents)+' · #'+r.receipt+'\n'+r.environment+' '+r.region+' · '+r.version+'\n'+r.pod;
-   }catch{receipt.textContent='Order unavailable. Check the region and retry.'}
+   }catch{receipt.textContent='Order unavailable. Check the site and retry.'}
    finally{busy=false;update()}
  };
  $('.pay').disabled=true;
  find('.pair').append(el);update();return update;
 }
-const views=[card('dev2'),card('dev1')];
+const views=[card('dev1'),card('dev2')];
 function render(){
  const p=snapshot?.policy||{}, at=snapshot?.at;
  find('.live').classList.toggle('dim',!online);
@@ -213,11 +213,11 @@ function render(){
  const info=find('#info');
  const notes={
    AwaitingApproval:'Approve in the terminal',Current:'The live pin matches the candidate.',
-   Verified:'Both primary regions verified.',RolledBack:'Previous version restored and verified.',
+   Verified:'dev2/cluster-a verified.',RolledBack:'Previous version restored and verified.',
    Blocked:p.message?.startsWith('digest already')?'Retry blocked for the failed version.':p.message,
-   Verifying:'Checking both dev1 regions · timeout '+p.timeout,
-   Restoring:'Restoring the previous primary version.',
-   Soaking:'Checking dev2 health for '+p.soak
+   Verifying:'Checking dev2/cluster-a · timeout '+p.timeout,
+   Restoring:'Restoring the previous dev2/cluster-a version.',
+   Soaking:'Checking dev1/cluster-a health for '+p.soak
  };
  info.textContent=online?(notes[p.phase]||p.message||''):'';
  if(online&&p.phase==='AwaitingApproval'){const code=document.createElement('code');code.textContent='lab approve';info.append(' ',code)}

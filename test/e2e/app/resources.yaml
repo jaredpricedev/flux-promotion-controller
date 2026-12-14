@@ -1,4 +1,12 @@
-{{ if .Values.broken }}{{ fail "deliberate west failure" }}{{ end }}
+{{ if .Values.checkOnly }}
+{{ if .Values.broken }}{{ fail "deliberate verification failure" }}{{ end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: payments-check
+data:
+  build: {{ .Values.build | quote }}
+{{ else }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -73,3 +81,4 @@ spec:
     - name: http
       port: 8080
       targetPort: http
+{{ end }}

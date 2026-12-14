@@ -12,14 +12,13 @@ from pathlib import Path
 import scenario as s
 
 GUIDE = Path(__file__).with_name("LAB.md")
-BACKUP = s.app + "dev2"
-WEST = "payments-dev2-west"
+BACKUP = s.upstream
 PENDING = Path("mismatch.json")
 HELP = """Run lab <command> or use the command name at the lab prompt.
 
   status      Current policy, OCI digests and live HTTP versions
-  order dev1 east   Send a sample checkout to dev1 or dev2, east or west
-  k9s dev1          Open K9s for dev1 or dev2 if installed
+  order dev2 cluster-a   Send a sample checkout to dev1 or dev2, cluster-a or cluster-b
+  k9s dev2          Open K9s for dev1 or dev2 if installed
   watch       Refresh every four seconds. Ctrl+C stops watching
   history     Promotion decisions, exact pins and rollback targets
   events      Kubernetes events for this policy
@@ -29,16 +28,16 @@ HELP = """Run lab <command> or use the command name at the lab prompt.
 
   observe     Stage two good builds and leave the live digest alone
   manual      Stage two good builds requiring approval
-  wrong       Approve the dev2 digest. The gate should stay closed
-  approve     Approve the exact eligible dev1 digest
+  wrong       Approve the dev1 digest. The gate should stay closed
+  approve     Approve the exact eligible dev2 digest
   auto        Publish a fresh matching pair for automatic promotion
-  mismatch    Publish only dev1 and wait for a matching dev2 revision
-  match       Publish the missing dev2 build from mismatch
+  mismatch    Publish only dev2 and wait for a matching dev1 revision
+  match       Publish the missing dev1 build from mismatch
   invalid     Publish the same short Git SHA to both tags
-  gate        Suspend dev2 west before publishing a matching pair
-  pause       Suspend dev2 west during a soak
-  resume      Resume dev2 west so a new soak can start
-  fail        Publish a pair with a Helm error only in dev1 west
+  gate        Suspend dev1 cluster-a before publishing a matching pair
+  pause       Suspend dev1 cluster-a during a soak
+  resume      Resume dev1 cluster-a so a new soak can start
+  fail        Publish a pair with a Helm error only in dev2 cluster-a
   restart     Restart the controller, including during verification
   retag       Move the candidate tag during verification
   reset       Return to Observe with a fresh good pair, retaining history
@@ -51,7 +50,7 @@ MODES = {"observe": "Observe", "manual": "Manual", "auto": "Automatic"}
 
 
 def policy():
-    return s.get(1, "promotionpolicy", s.target)
+    return s.get(2, "promotionpolicy", s.target)
 
 
 def artifact(obj):
@@ -70,12 +69,16 @@ def board():
     st, spec = p.get("status", {}), p["spec"]
     phase = st.get("phase", "Starting")
     now = datetime.now(UTC)
-    print(f"PAYMENTS   dev2 → dev1   {now:%H:%M:%S} UTC")
+    print(f"PAYMENTS   dev1/cluster-a → dev2/cluster-a   {now:%H:%M:%S} UTC")
     message = (
-        st.get("message", "") if phase != "AwaitingApproval" else "Review the dev1 candidate below"
+        st.get("message", "")
+        if phase != "AwaitingApproval"
+        else "Review the dev2 candidate below"
     )
     print(f"{spec['mode']}  ·  {phase}  ·  {message}")
-    print(f"Soak {spec['soak']}   Healthy {spec['healthyFor']}   Timeout {spec['timeout']}")
+    print(
+        f"Soak {spec['soak']}   Healthy {spec['healthyFor']}   Timeout {spec['timeout']}"
+    )
     if st.get("healthySince"):
         since = datetime.fromisoformat(st["healthySince"])
         print(f"Backup healthy for {max(0, int((now - since).total_seconds()))}s")
@@ -83,21 +86,21 @@ def board():
         print("Active", st["activePromotion"])
     print("\nOCI source          Git SHA        Manifest       Live pin")
     for label, cluster, name in [
-        ("dev2 backup", 2, BACKUP),
-        ("dev1 candidate", 1, s.candidate),
-        ("dev1 live", 1, s.target),
+        ("dev1 source", 1, BACKUP),
+        ("dev2 candidate", 2, s.candidate),
+        ("dev2 live", 2, s.target),
     ]:
         obj = s.get(cluster, "ocirepository", name)
         digest, revision = artifact(obj)
         pin = obj["spec"]["ref"].get("digest")
         print(f"{label:19} {short(revision):14} {short(digest):14} {short(pin)}")
-    west = s.get(2, "kustomization", WEST)
-    if west["spec"].get("suspend"):
-        print("Dev2 west is suspended. Use resume to restart the health check.")
-    print("\nEnvironment         Serving version      Helm release")
-    for cluster in (2, 1):
-        for region in s.regions:
-            ns = "cluster-" + region
+    upstream = s.get(1, "kustomization", BACKUP)
+    if upstream["spec"].get("suspend"):
+        print("Dev1 cluster-a is suspended. Use resume to restart the health check.")
+    print("\nEnvironment         Serving version      Helm release           Check")
+    for cluster in (1, 2):
+        for region in s.sites:
+            ns = region
             hr = s.get(cluster, "helmrelease", "payments", ns)
             conditions = hr.get("status", {}).get("conditions", [])
             ready = next((c for c in conditions if c["type"] == "Ready"), {})
@@ -105,10 +108,21 @@ def board():
                 version = s.payments(cluster, region)["version"]
             except (RuntimeError, ValueError, KeyError):
                 version = "Unavailable"
+            check = s.get(cluster, "hr", "payments-check", ns)
+            reason = next(
+                (
+                    c["reason"]
+                    for c in check.get("status", {}).get("conditions", [])
+                    if c["type"] == "Ready"
+                ),
+                "Pending",
+            )
             label = f"dev{cluster} {region}"
-            print(f"{label:19} {version:20} {ready.get('status', '?')}  {ready.get('reason', '')}")
+            print(
+                f"{label:19} {version:20} {ready.get('status', '?')}  {ready.get('reason', ''):19} {reason}"
+            )
     if phase == "AwaitingApproval":
-        print("\nReview dev1 candidate", st.get("candidateDigest"))
+        print("\nReview dev2 candidate", st.get("candidateDigest"))
         approved = spec.get("approvedDigest")
         if not approved:
             print("Try wrong, then approve.")
@@ -119,7 +133,7 @@ def board():
 
 
 def history():
-    items = json.loads(s.kubectl(1, "get", "promotions", "-ojson"))["items"]
+    items = json.loads(s.kubectl(2, "get", "promotions", "-ojson"))["items"]
     if not items:
         print("No attempts yet.")
     for item in sorted(items, key=lambda x: x["metadata"]["creationTimestamp"]):
@@ -147,16 +161,23 @@ def patch_policy(mode, approved=None, p=None):
         "metadata": {"resourceVersion": p["metadata"]["resourceVersion"]},
         "spec": {"mode": MODES[mode], "approvedDigest": approved},
     }
-    s.kubectl(1, "patch", "ppol", s.target, "--type=merge", "-p", json.dumps(patch))
-    print("Mode", MODES[mode], "·", "approval cleared" if not approved else "approved " + approved)
+    s.kubectl(2, "patch", "ppol", s.target, "--type=merge", "-p", json.dumps(patch))
+    print(
+        "Mode",
+        MODES[mode],
+        "·",
+        "approval cleared" if not approved else "approved " + approved,
+    )
 
 
 def approve(wrong=False):
     p = idle()
     st = p.get("status", {})
     if p["spec"]["mode"] != "Manual" or st.get("phase") != "AwaitingApproval":
-        raise RuntimeError("Wait for Manual / AwaitingApproval. Use status to check the gate.")
-    candidate = artifact(s.get(1, "ocirepository", s.candidate))[0]
+        raise RuntimeError(
+            "Wait for Manual / AwaitingApproval. Use status to check the gate."
+        )
+    candidate = artifact(s.get(2, "ocirepository", s.candidate))[0]
     if not candidate or candidate != st.get("candidateDigest"):
         raise RuntimeError("Candidate changed. Wait for evaluation of the new build.")
     digest = st["sourceDigest"] if wrong else candidate
@@ -168,19 +189,19 @@ def approve(wrong=False):
 def pause(suspend):
     idle()
     s.kubectl(
-        2,
+        1,
         "patch",
         "kustomization",
-        WEST,
+        BACKUP,
         "--type=merge",
         "-p",
         json.dumps({"spec": {"suspend": suspend}}),
     )
-    print("dev2 west", "suspended" if suspend else "resumed")
+    print("dev1 cluster-a", "suspended" if suspend else "resumed")
 
 
 def publish(cluster, build, broken=False, invalid=False):
-    name = s.candidate if cluster == 1 else BACKUP
+    name = s.candidate if cluster == 2 else BACKUP
     digest = s.push(cluster, build, broken, annotation="deadbee" if invalid else None)
     s.kubectl(
         cluster,
@@ -214,21 +235,21 @@ def stage(case):
     pause(case == "gate")
     build = next_version()
     PENDING.unlink(missing_ok=True)
-    digest = publish(1, build, broken=case == "fail", invalid=case == "invalid")
+    digest = publish(2, build, broken=case == "fail", invalid=case == "invalid")
     if case == "mismatch":
         PENDING.write_text(json.dumps({"build": build, "digest": digest}))
     else:
-        publish(2, build, invalid=case == "invalid")
+        publish(1, build, invalid=case == "invalid")
 
     def fetched():
-        current = artifact(s.get(1, "ocirepository", s.candidate))[0]
+        current = artifact(s.get(2, "ocirepository", s.candidate))[0]
         return current == digest, short(current)
 
-    s.wait_for("dev1 candidate", fetched, 90)
+    s.wait_for("dev2 candidate", fetched, 90)
     mode = "observe" if case == "reset" else case if case in MODES else "auto"
     if mode != "observe":
         patch_policy(mode)
-    print("Use watch to follow the policy and both regions.")
+    print("Use watch to follow the policy and the independent cluster-b control.")
 
 
 def match():
@@ -236,20 +257,21 @@ def match():
     if not PENDING.exists():
         raise RuntimeError("Start with mismatch.")
     pending = json.loads(PENDING.read_text())
-    if artifact(s.get(1, "ocirepository", s.candidate))[0] != pending["digest"]:
+    if artifact(s.get(2, "ocirepository", s.candidate))[0] != pending["digest"]:
         raise RuntimeError("Candidate changed. Start a new mismatch exercise.")
-    publish(2, pending["build"])
+    publish(1, pending["build"])
     PENDING.unlink()
 
 
 def permissions():
     oci = "ocirepositories.source.toolkit.fluxcd.io/"
     for n, verb, resource, allowed in [
-        (2, "get", oci + BACKUP, True),
-        (2, "patch", oci + BACKUP, False),
-        (1, "patch", oci + s.target, True),
-        (1, "patch", oci + s.candidate, False),
-        (1, "get", "secrets", False),
+        (1, "get", oci + BACKUP, True),
+        (1, "patch", oci + BACKUP, False),
+        (2, "patch", oci + s.target, True),
+        (2, "patch", oci + s.candidate, False),
+        (2, "patch", oci + s.name(2, s.control), False),
+        (2, "get", "secrets", False),
     ]:
         result = subprocess.run(
             [
@@ -269,7 +291,9 @@ def permissions():
             check=False,
         )
         answer = result.stdout.strip()
-        if answer != ("yes" if allowed else "no") or result.returncode != int(not allowed):
+        if answer != ("yes" if allowed else "no") or result.returncode != int(
+            not allowed
+        ):
             raise RuntimeError(
                 f"Unexpected permission for dev{n} {verb} {resource} {answer} {result.stderr}"
             )
@@ -278,19 +302,28 @@ def permissions():
 
 def dispatch(args):
     cmd, *rest = args or ["help"]
-    if cmd == "order" and len(rest) == 2 and rest[0] in ("dev1", "dev2") and rest[1] in s.regions:
+    if (
+        cmd == "order"
+        and len(rest) == 2
+        and rest[0] in ("dev1", "dev2")
+        and rest[1] in s.sites
+    ):
         print(
             json.dumps(
-                s.payments(int(rest[0][-1]), rest[1], {"item": "Flat white", "count": 1}), indent=2
+                s.payments(
+                    int(rest[0][-1]), rest[1], {"item": "Flat white", "count": 1}
+                ),
+                indent=2,
             )
         )
-    elif cmd == "k9s" and rest in (["dev1"], ["dev2"]):
+    elif cmd == "k9s" and rest in (["dev2"], ["dev1"]):
         if not shutil.which("k9s"):
             raise RuntimeError("Install K9s in the environment running the lab first.")
         config = str(s.run / rest[0] / "config")
         context = s.kubectl(int(rest[0][-1]), "config", "current-context")
         subprocess.run(
-            ["k9s", "--kubeconfig", config, "--context", context, "-A", "-c", "pods"], check=False
+            ["k9s", "--kubeconfig", config, "--context", context, "-A", "-c", "pods"],
+            check=False,
         )
     elif cmd in ("dev1", "dev2"):
         print(s.kubectl(int(cmd[-1]), *rest))
@@ -317,7 +350,7 @@ def dispatch(args):
     elif cmd == "events":
         print(
             s.kubectl(
-                1,
+                2,
                 "get",
                 "events",
                 "--field-selector",
@@ -326,7 +359,7 @@ def dispatch(args):
             )
         )
     elif cmd == "logs":
-        print(s.kubectl(1, "logs", "deployment/fpc", "--tail=20"))
+        print(s.kubectl(2, "logs", "deployment/fpc", "--tail=20"))
     elif cmd in (*MODES, "fail", "gate", "invalid", "mismatch", "reset"):
         stage(cmd)
     elif cmd == "match":
@@ -336,12 +369,12 @@ def dispatch(args):
     elif cmd in ("pause", "resume"):
         pause(cmd == "pause")
     elif cmd == "restart":
-        print(s.kubectl(1, "rollout", "restart", "deployment/fpc"))
-        print(s.kubectl(1, "rollout", "status", "deployment/fpc", "--timeout=90s"))
+        print(s.kubectl(2, "rollout", "restart", "deployment/fpc"))
+        print(s.kubectl(2, "rollout", "status", "deployment/fpc", "--timeout=90s"))
     elif cmd == "retag":
         if policy().get("status", {}).get("phase") != "Verifying":
             raise RuntimeError("Use retag during Verifying, for example during fail.")
-        publish(1, next_version())
+        publish(2, next_version())
     elif cmd == "guide":
         print(GUIDE.read_text())
     elif cmd in ("help", "-h", "--help"):
