@@ -130,7 +130,7 @@ func (l *lab) tick(seconds int, phase string) {
 	l.t.Helper()
 	l.now = l.now.Add(time.Duration(seconds) * time.Second)
 	// A fresh reconciler each time exercises durable progress across restarts.
-	r := &Reconciler{Local: l.local, Backup: l.remote, Now: func() time.Time { return l.now }}
+	r := &PromotionPolicyReconciler{Local: l.local, Backup: l.remote, Now: func() time.Time { return l.now }}
 	_, err := r.Reconcile(l.ctx, ctrl.Request{NamespacedName: key(live)})
 	check(l.t, err)
 	if got := l.policy().Status; got.Phase != phase {

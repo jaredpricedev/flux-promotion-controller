@@ -18,7 +18,7 @@ func terminal(phase string) bool {
 	return false
 }
 
-func (r *Reconciler) advance(ctx context.Context, p *api.PromotionPolicy, run *api.Promotion, o *source.OCIRepository, now metav1.Time) (string, string, error) {
+func (r *PromotionPolicyReconciler) advance(ctx context.Context, p *api.PromotionPolicy, run *api.Promotion, o *source.OCIRepository, now metav1.Time) (string, string, error) {
 	before := run.DeepCopy()
 	s, spec := &run.Status, run.Spec
 	finish := func(phase, message string) (string, string, error) {
@@ -108,7 +108,7 @@ func (r *Reconciler) advance(ctx context.Context, p *api.PromotionPolicy, run *a
 	return finish(s.Phase, reason)
 }
 
-func (r *Reconciler) patch(ctx context.Context, p *api.PromotionPolicy, o *source.OCIRepository, digest string) error {
+func (r *PromotionPolicyReconciler) patch(ctx context.Context, p *api.PromotionPolicy, o *source.OCIRepository, digest string) error {
 	if err := pin(ctx, r.Local, o, digest); err != nil {
 		return err
 	}

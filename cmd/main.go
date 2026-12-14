@@ -16,29 +16,39 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	"sigs.k8s.io/controller-runtime/pkg/metrics/server"
-	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
-	api "github.com/jaredpricedev/flux-promotion-controller/api/v1alpha1"
+	promotionv1alpha1 "github.com/jaredpricedev/flux-promotion-controller/api/v1alpha1"
 	"github.com/jaredpricedev/flux-promotion-controller/internal/controller"
+	// +kubebuilder:scaffold:imports
 )
+
+var (
+	scheme   = runtime.NewScheme()
+	setupLog = ctrl.Log.WithName("setup")
+)
+
+func init() {
+	must(promotionv1alpha1.AddToScheme(scheme))
+	must(source.AddToScheme(scheme))
+	must(kust.AddToScheme(scheme))
+	must(helm.AddToScheme(scheme))
+	// +kubebuilder:scaffold:scheme
+}
 
 func main() {
 	namespace := flag.String("namespace", "flux-system", "Namespace containing the policies and Flux sources")
 	kubeconfig := flag.String("source-kubeconfig", "", "Trusted read-only backup kubeconfig file (default: local cluster)")
 	flag.Parse()
 	ctrl.SetLogger(zap.New())
-	scheme := runtime.NewScheme()
-	must(api.AddToScheme(scheme))
-	must(source.AddToScheme(scheme))
-	must(kust.AddToScheme(scheme))
-	must(helm.AddToScheme(scheme))
 	cfg := ctrl.GetConfigOrDie()
 	mgr, err := ctrl.NewManager(cfg, ctrl.Options{
-		Scheme:         scheme,
-		LeaderElection: true, LeaderElectionID: "flux-promotion-controller.promotion.jaredpricedev.io", LeaderElectionNamespace: *namespace,
-		Cache:                  cache.Options{DefaultNamespaces: map[string]cache.Config{*namespace: {}}},
-		Metrics:                server.Options{BindAddress: "0"},
-		HealthProbeBindAddress: ":9091",
+		Scheme:                  scheme,
+		LeaderElection:          true,
+		LeaderElectionID:        "flux-promotion-controller.promotion.jaredpricedev.io",
+		LeaderElectionNamespace: *namespace,
+		Cache:                   cache.Options{DefaultNamespaces: map[string]cache.Config{*namespace: {}}},
+		Metrics:                 server.Options{BindAddress: "0"},
+		HealthProbeBindAddress:  ":9091",
 	})
 	must(err)
 	cfg.Timeout = 15 * time.Second
@@ -52,8 +62,9 @@ func main() {
 		backup, err = client.New(remote, client.Options{Scheme: scheme})
 		must(err)
 	}
-	r := &controller.Reconciler{Local: local, Backup: backup, Events: mgr.GetEventRecorder("flux-promotion-controller"), Now: time.Now}
-	must(ctrl.NewControllerManagedBy(mgr).For(&api.PromotionPolicy{}).WithEventFilter(predicate.GenerationChangedPredicate{}).Complete(r))
+	r := &controller.PromotionPolicyReconciler{Local: local, Backup: backup, Events: mgr.GetEventRecorder("flux-promotion-controller"), Now: time.Now}
+	must(r.SetupWithManager(mgr))
+	// +kubebuilder:scaffold:builder
 	must(mgr.AddHealthzCheck("healthz", healthz.Ping))
 	must(mgr.AddReadyzCheck("readyz", healthz.Ping))
 	must(mgr.Start(ctrl.SetupSignalHandler()))
@@ -61,7 +72,7 @@ func main() {
 
 func must(err error) {
 	if err != nil {
-		ctrl.Log.Error(err, "controller failed")
+		setupLog.Error(err, "controller failed")
 		os.Exit(1)
 	}
 }

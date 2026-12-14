@@ -2,3 +2,6 @@
 *.kubeconfig
 *.tgz
 coverage.out
+
+/dist/
+__pycache__/

@@ -17,7 +17,7 @@ func TestKubernetesAPI(t *testing.T) {
 	if dir == "" {
 		t.Skip("use make integration with KUBEBUILDER_ASSETS set")
 	}
-	e := envtest.Environment{CRDDirectoryPaths: []string{"../../charts/flux-promotion-controller/crds", dir}, ErrorIfCRDPathMissing: true}
+	e := envtest.Environment{CRDDirectoryPaths: []string{"../../config/crd/bases", dir}, ErrorIfCRDPathMissing: true}
 	cfg, err := e.Start()
 	check(t, err)
 	t.Cleanup(func() { check(t, e.Stop()) })

@@ -15,13 +15,14 @@ import (
 	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	api "github.com/jaredpricedev/flux-promotion-controller/api/v1alpha1"
 )
 
 const poll = 15 * time.Second
 
-type Reconciler struct {
+type PromotionPolicyReconciler struct {
 	// Direct readers avoid using a stale informer snapshot for write decisions.
 	Local  client.Client
 	Backup client.Reader
@@ -29,7 +30,26 @@ type Reconciler struct {
 	Now    func() time.Time
 }
 
-func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+// SetupWithManager watches policy spec changes. Polling also covers remote Flux sources.
+func (r *PromotionPolicyReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	return ctrl.NewControllerManagedBy(mgr).
+		For(&api.PromotionPolicy{}).
+		WithEventFilter(predicate.GenerationChangedPredicate{}).
+		Complete(r)
+}
+
+// The baseline role intentionally grants no OCI patches. Grant patch by name only
+// for explicitly enrolled targets, and HelmRelease reads in inventory namespaces.
+// +kubebuilder:rbac:namespace=system,groups=promotion.jaredpricedev.io,resources=promotionpolicies,verbs=get;list;watch
+// +kubebuilder:rbac:namespace=system,groups=promotion.jaredpricedev.io,resources=promotions,verbs=create;get
+// +kubebuilder:rbac:namespace=system,groups=promotion.jaredpricedev.io,resources=promotionpolicies/status;promotions/status,verbs=update
+// +kubebuilder:rbac:namespace=system,groups=source.toolkit.fluxcd.io,resources=ocirepositories,verbs=get
+// +kubebuilder:rbac:namespace=system,groups=kustomize.toolkit.fluxcd.io,resources=kustomizations,verbs=get
+// +kubebuilder:rbac:namespace=system,groups=helm.toolkit.fluxcd.io,resources=helmreleases,verbs=get
+// +kubebuilder:rbac:namespace=system,groups=coordination.k8s.io,resources=leases,verbs=create;get;update
+// +kubebuilder:rbac:namespace=system,groups="";events.k8s.io,resources=events,verbs=create;patch;update
+
+func (r *PromotionPolicyReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	p := new(api.PromotionPolicy)
 	if err := r.Local.Get(ctx, req.NamespacedName, p); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
@@ -81,7 +101,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 func hold(e error) (string, string, error)    { return "Waiting", e.Error(), nil }
 func failure(e error) (string, string, error) { return "", "", e }
 
-func (r *Reconciler) step(ctx context.Context, p *api.PromotionPolicy, now metav1.Time) (string, string, error) {
+func (r *PromotionPolicyReconciler) step(ctx context.Context, p *api.PromotionPolicy, now metav1.Time) (string, string, error) {
 	s := &p.Status
 	if s.ActivePromotion == "" {
 		s.Revision, s.CurrentDigest, s.SourceDigest, s.CandidateDigest = "", "", "", ""
@@ -143,7 +163,7 @@ func (r *Reconciler) step(ctx context.Context, p *api.PromotionPolicy, now metav
 
 // Re-evaluate before the write, including after a restart. Never infer that
 // two environment builds match from timestamps or tag text alone.
-func (r *Reconciler) evaluate(ctx context.Context, p *api.PromotionPolicy, o *source.OCIRepository, now metav1.Time) (string, string, error) {
+func (r *PromotionPolicyReconciler) evaluate(ctx context.Context, p *api.PromotionPolicy, o *source.OCIRepository, now metav1.Time) (string, string, error) {
 	s, policy := &p.Status, p.Spec
 	s.Revision, s.SourceDigest, s.CandidateDigest = "", "", ""
 	if policy.Soak.Duration < 0 || policy.HealthyFor.Duration < 0 || policy.Timeout.Duration <= policy.HealthyFor.Duration {
