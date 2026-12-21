@@ -1,6 +1,6 @@
 // Package v1alpha1 contains API Schema definitions for the promotion v1alpha1 API group.
 // +kubebuilder:object:generate=true
-// +groupName=promotion.jaredpricedev.io
+// +groupName=fluxpromotion.io
 package v1alpha1
 
 import (
@@ -9,7 +9,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
-const Group = "promotion.jaredpricedev.io"
+const Group = "fluxpromotion.io"
 
 var (
 	// SchemeGroupVersion is group version used to register these objects.

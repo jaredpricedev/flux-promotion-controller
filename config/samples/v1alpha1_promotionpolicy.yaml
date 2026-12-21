@@ -9,7 +9,7 @@ spec:
   ref:
     tag: dev2-cluster-a
 ---
-apiVersion: promotion.jaredpricedev.io/v1alpha1
+apiVersion: fluxpromotion.io/v1alpha1
 kind: PromotionPolicy
 metadata:
   # The policy name selects the pre-existing, digest-pinned live OCIRepository.

@@ -79,8 +79,8 @@ dev2 get leases
 When idle, use `mode observe` and run these commands one at a time. Wait for **Blocked** after the first. Restore the annotation with the second before continuing.
 
 ```text
-dev2 annotate ocirepository payments-dev2-cluster-a promotion.jaredpricedev.io/managed-
-dev2 annotate ocirepository payments-dev2-cluster-a promotion.jaredpricedev.io/managed=true
+dev2 annotate ocirepository payments-dev2-cluster-a fluxpromotion.io/managed-
+dev2 annotate ocirepository payments-dev2-cluster-a fluxpromotion.io/managed=true
 ```
 
 ### Check immutable history

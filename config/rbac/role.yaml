@@ -23,6 +23,28 @@ rules:
   - get
   - update
 - apiGroups:
+  - fluxpromotion.io
+  resources:
+  - promotionpolicies
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - fluxpromotion.io
+  resources:
+  - promotionpolicies/status
+  - promotions/status
+  verbs:
+  - update
+- apiGroups:
+  - fluxpromotion.io
+  resources:
+  - promotions
+  verbs:
+  - create
+  - get
+- apiGroups:
   - helm.toolkit.fluxcd.io
   resources:
   - helmreleases
@@ -33,28 +55,6 @@ rules:
   resources:
   - kustomizations
   verbs:
-  - get
-- apiGroups:
-  - promotion.jaredpricedev.io
-  resources:
-  - promotionpolicies
-  verbs:
-  - get
-  - list
-  - watch
-- apiGroups:
-  - promotion.jaredpricedev.io
-  resources:
-  - promotionpolicies/status
-  - promotions/status
-  verbs:
-  - update
-- apiGroups:
-  - promotion.jaredpricedev.io
-  resources:
-  - promotions
-  verbs:
-  - create
   - get
 - apiGroups:
   - source.toolkit.fluxcd.io

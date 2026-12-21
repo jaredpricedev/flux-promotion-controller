@@ -40,9 +40,9 @@ func (r *PromotionPolicyReconciler) SetupWithManager(mgr ctrl.Manager) error {
 
 // The baseline role intentionally grants no OCI patches. Grant patch by name only
 // for explicitly enrolled targets, and HelmRelease reads in inventory namespaces.
-// +kubebuilder:rbac:namespace=flux-promotion-controller-system,groups=promotion.jaredpricedev.io,resources=promotionpolicies,verbs=get;list;watch
-// +kubebuilder:rbac:namespace=flux-promotion-controller-system,groups=promotion.jaredpricedev.io,resources=promotions,verbs=create;get
-// +kubebuilder:rbac:namespace=flux-promotion-controller-system,groups=promotion.jaredpricedev.io,resources=promotionpolicies/status;promotions/status,verbs=update
+// +kubebuilder:rbac:namespace=flux-promotion-controller-system,groups=fluxpromotion.io,resources=promotionpolicies,verbs=get;list;watch
+// +kubebuilder:rbac:namespace=flux-promotion-controller-system,groups=fluxpromotion.io,resources=promotions,verbs=create;get
+// +kubebuilder:rbac:namespace=flux-promotion-controller-system,groups=fluxpromotion.io,resources=promotionpolicies/status;promotions/status,verbs=update
 // +kubebuilder:rbac:namespace=flux-promotion-controller-system,groups=source.toolkit.fluxcd.io,resources=ocirepositories,verbs=get
 // +kubebuilder:rbac:namespace=flux-promotion-controller-system,groups=kustomize.toolkit.fluxcd.io,resources=kustomizations,verbs=get
 // +kubebuilder:rbac:namespace=flux-promotion-controller-system,groups=helm.toolkit.fluxcd.io,resources=helmreleases,verbs=get

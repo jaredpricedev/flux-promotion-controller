@@ -2,8 +2,8 @@
 # since it depends on service name and namespace that are out of this kustomize package.
 # It should be run by config/default
 resources:
-- bases/promotion.jaredpricedev.io_promotionpolicies.yaml
-- bases/promotion.jaredpricedev.io_promotions.yaml
+- bases/fluxpromotion.io_promotionpolicies.yaml
+- bases/fluxpromotion.io_promotions.yaml
 # +kubebuilder:scaffold:crdkustomizeresource
 
 patches:

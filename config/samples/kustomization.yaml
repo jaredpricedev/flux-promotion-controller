@@ -1,4 +1,4 @@
 # The controller creates Promotion records. Only the policy and candidate are user inputs.
 resources:
-- promotion_v1alpha1_promotionpolicy.yaml
+- v1alpha1_promotionpolicy.yaml
 # +kubebuilder:scaffold:manifestskustomizesamples
