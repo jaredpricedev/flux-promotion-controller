@@ -1,0 +1,27 @@
+resources:
+- ../../default
+patches:
+- target:
+    kind: Deployment
+    name: flux-promotion-controller-manager
+  patch: |-
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --source-kubeconfig=/reader/kubeconfig
+    - op: add
+      path: /spec/template/spec/containers/0/volumeMounts
+      value: [{name: reader, mountPath: /reader, readOnly: true}]
+    - op: add
+      path: /spec/template/spec/volumes
+      value: [{name: reader, secret: {secretName: dev1-reader, defaultMode: 288}}]
+- target:
+    kind: Role
+    name: flux-promotion-manager-role
+  patch: |-
+    - op: add
+      path: /rules/-
+      value:
+        apiGroups: [source.toolkit.fluxcd.io]
+        resources: [ocirepositories]
+        resourceNames: [payments-dev2-cluster-a]
+        verbs: [patch]

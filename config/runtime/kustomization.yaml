@@ -1,0 +1,7 @@
+# Install into the existing namespace. Neither the namespace nor the CRDs
+# belong to this removable part of the operator.
+namespace: flux-system
+namePrefix: flux-promotion-
+resources:
+- ../rbac
+- ../manager
