@@ -60,10 +60,15 @@ func (r *PromotionPolicyReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	before := p.DeepCopy()
 	now := metav1.NewTime(r.Now().UTC().Truncate(time.Second))
 	phase, message, err := r.step(ctx, p, now)
+	// A read that failed is retried on the next poll with the soak intact.
+	missed := errors.As(err, new(unobserved))
+	if missed {
+		err = nil
+	}
 	if err != nil {
 		phase, message = "Error", err.Error()
 	}
-	if phase != "Soaking" && phase != "Prepared" && phase != "Observing" && phase != "AwaitingApproval" {
+	if !missed && phase != "Soaking" && phase != "Prepared" && phase != "Observing" && phase != "AwaitingApproval" {
 		p.Status.HealthySince = nil
 		p.Status.LastCheck = nil
 		p.Status.SoakKey = ""
@@ -98,7 +103,14 @@ func (r *PromotionPolicyReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	return ctrl.Result{RequeueAfter: poll}, nil
 }
 
-func hold(e error) (string, string, error)    { return "Waiting", e.Error(), nil }
+// hold reports a gate that has not passed. A failed read keeps its marker so
+// the caller can tell "could not look" from "looked and it was unhealthy".
+func hold(e error) (string, string, error) {
+	if errors.As(e, new(unobserved)) {
+		return "Waiting", e.Error(), e
+	}
+	return "Waiting", e.Error(), nil
+}
 func failure(e error) (string, string, error) { return "", "", e }
 
 func (r *PromotionPolicyReconciler) step(ctx context.Context, p *api.PromotionPolicy, now metav1.Time) (string, string, error) {
@@ -118,7 +130,15 @@ func (r *PromotionPolicyReconciler) step(ctx context.Context, p *api.PromotionPo
 	// tag and of the backup cluster. A third build must never redirect rollback.
 	if s.ActivePromotion != "" {
 		run := new(api.Promotion)
-		if err := r.Local.Get(ctx, client.ObjectKey{Namespace: p.Namespace, Name: s.ActivePromotion}, run); err != nil {
+		err := r.Local.Get(ctx, client.ObjectKey{Namespace: p.Namespace, Name: s.ActivePromotion}, run)
+		if apierrors.IsNotFound(err) {
+			// Without the record there is no rollback digest to act on. Release
+			// the policy so it reports the live pin instead of failing forever.
+			name := s.ActivePromotion
+			s.ActivePromotion = ""
+			return "Failed", "promotion record " + name + " was deleted; verification abandoned, inspect the live digest", nil
+		}
+		if err != nil {
 			return failure(err)
 		}
 		if !metav1.IsControlledBy(run, p) || run.Spec.Target != p.Name || run.Spec.TargetUID != o.UID || run.DeletionTimestamp != nil {

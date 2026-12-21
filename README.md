@@ -53,7 +53,7 @@ A promotion goes through these gates in order:
 3. **Authorize.** `Observe` stops here and reports. `Manual` waits for `approvedDigest`. `Automatic` continues.
 4. **Record.** The controller creates an immutable `Promotion` holding the new digest and the digest to roll back to.
 5. **Pin.** It patches the live source, guarded by the object's UID, resource version and previous digest.
-6. **Verify.** The target consumers must stay healthy for `healthyFor` within `timeout`. Otherwise the controller restores the previous digest and verifies that instead.
+6. **Verify.** The target consumers must stay healthy for `healthyFor` within `timeout`. Otherwise the controller restores the previous digest and verifies that instead. A target that is healthy when the deadline passes, such as after a controller outage, is allowed to finish its `healthyFor` period; the first unhealthy sample after the deadline starts the rollback.
 
 Flux reports the upstream manifest digest in [`status.artifact.revision`](https://fluxcd.io/flux/components/source/ocirepositories/#artifact). The controller pins that digest, so the pin stays correct if CI moves the tag again. (`status.artifact.digest` is a hash of Flux's local archive and is not used.)
 
@@ -224,7 +224,8 @@ While a promotion is active, the policy shows the promotion's phase.
 | `Observing` | Qualified, mode is `Observe`. |
 | `AwaitingApproval` | Qualified, mode is `Manual`, and `approvedDigest` does not match. |
 | `Blocked` | Needs an operator: the target is not enrolled or pinned, the configuration is invalid, or this digest was already attempted. |
-| `Error` | An API call failed. The controller retries. |
+| `Failed` | The record of an in-flight promotion was deleted. Shown once; inspect the live pin. |
+| `Error` | A write or an unexpected API call failed. The controller retries. |
 
 | Promotion phase | Meaning |
 | --- | --- |
@@ -242,11 +243,12 @@ While a promotion is active, the policy shows the promotion's phase.
 - **A promotion is `Failed`.** The controller has stopped and will not overwrite the pin. Check `spec.ref.digest` on the live source against `digest` and `previousDigest` in the record, set the pin you want, then delete the record if you need that digest again.
 - **The controller restarts.** All progress is stored in the `Promotion` and policy status, so a new leader resumes verification or rollback where it stopped.
 - **The tag moves, the source cluster is unreachable, or the mode changes during verification.** The in-flight promotion continues against its recorded digests. Keep the annotation and write access in place until it finishes.
+- **An in-flight `Promotion` is deleted.** The controller cannot roll back without the record. The policy reports `Failed` once with a warning event, leaves the pin alone, and then evaluates the live source as it finds it. Check the pin yourself.
 - **A policy is deleted.** Its `Promotion` history is garbage-collected and any in-flight verification stops. The live pin stays where it is.
 
 ## Limitations
 
-- Health means Flux conditions, sampled every 15 seconds. There are no pod probes or metric checks. A failed check, a changed artifact pair or a gap of more than 45 seconds between samples restarts the soak.
+- Health means Flux conditions, sampled every 15 seconds. There are no pod probes or metric checks. An unhealthy sample or a changed artifact pair restarts the soak. A read that fails (for example, the source cluster is briefly unreachable) is retried and keeps the soak, as long as samples resume within 45 seconds.
 - A digest is attempted once per policy. This also applies to a digest that was promoted successfully earlier, so moving the tags back to an older pair does not promote it; delete the old `Promotion` or pin it by hand.
 - One source cluster and one target cluster per installation, and one namespace per installation.
 - The controller does not discover applications, follow nested Kustomizations, enforce freeze windows or open pull requests.
