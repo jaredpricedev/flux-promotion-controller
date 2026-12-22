@@ -10,13 +10,13 @@ metadata:
   namespace: {{ .Release.Namespace }}
   name: {{ .Release.Name }}
 rules:
-  - apiGroups: ["promotion.jaredpricedev.io"]
+  - apiGroups: ["fluxpromotion.io"]
     resources: ["promotionpolicies"]
     verbs: ["get", "list", "watch"]
-  - apiGroups: ["promotion.jaredpricedev.io"]
+  - apiGroups: ["fluxpromotion.io"]
     resources: ["promotions"]
     verbs: ["get", "create"]
-  - apiGroups: ["promotion.jaredpricedev.io"]
+  - apiGroups: ["fluxpromotion.io"]
     resources: ["promotionpolicies/status", "promotions/status"]
     verbs: ["update"]
   - apiGroups: ["source.toolkit.fluxcd.io"]

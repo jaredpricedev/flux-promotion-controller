@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"reflect"
 
 	source "github.com/fluxcd/source-controller/api/v1"
@@ -46,6 +47,9 @@ func (r *PromotionPolicyReconciler) advance(ctx context.Context, p *api.Promotio
 				return finish("Superseded", "policy changed before promotion")
 			}
 			phase, msg, err := r.evaluate(ctx, p, o, now)
+			if errors.As(err, new(unobserved)) {
+				return phase, msg, err
+			}
 			if phase != "Eligible" {
 				if (p.Status.CandidateDigest != "" && p.Status.CandidateDigest != spec.Digest) || phase == "Current" {
 					return finish("Superseded", "primary tag moved before promotion")
@@ -88,6 +92,12 @@ func (r *PromotionPolicyReconciler) advance(ctx context.Context, p *api.Promotio
 	}
 	reason := "waiting for continuous target health"
 	err := liveHealthy(ctx, r.Local, o, spec.TargetKustomizations, expected)
+	late := now.Sub(s.StartedAt.Time) >= spec.Timeout.Duration
+	// Could not look. Neither credit nor discard healthy time. A target that
+	// stays unreadable past the deadline is unverified, so it still times out.
+	if errors.As(err, new(unobserved)) && (!late || recent(s.LastCheck, now)) {
+		return finish(s.Phase, err.Error())
+	}
 	if err != nil {
 		s.HealthySince = nil
 		s.LastCheck = nil
@@ -98,7 +108,10 @@ func (r *PromotionPolicyReconciler) advance(ctx context.Context, p *api.Promotio
 		}
 		return finish("Verified", "promoted digest and required consumers are healthy")
 	}
-	if now.Sub(s.StartedAt.Time) >= spec.Timeout.Duration {
+	// The deadline applies to an unhealthy target. A target that is healthy
+	// when it passes, for example after a controller outage, may finish its
+	// healthy period; the first failed check after the deadline ends it.
+	if err != nil && late {
 		if restoring {
 			return finish("Failed", "rollback verification timed out: "+reason)
 		}

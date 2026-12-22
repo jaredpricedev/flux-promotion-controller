@@ -45,7 +45,7 @@ func main() {
 	mgr, err := ctrl.NewManager(cfg, ctrl.Options{
 		Scheme:                  scheme,
 		LeaderElection:          true,
-		LeaderElectionID:        "flux-promotion-controller.promotion.jaredpricedev.io",
+		LeaderElectionID:        "controller.fluxpromotion.io",
 		LeaderElectionNamespace: *namespace,
 		Cache:                   cache.Options{DefaultNamespaces: map[string]cache.Config{*namespace: {}}},
 		Metrics:                 server.Options{BindAddress: "0"},

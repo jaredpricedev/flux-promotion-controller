@@ -4,9 +4,9 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.23.0
-  name: promotions.promotion.jaredpricedev.io
+  name: promotions.fluxpromotion.io
 spec:
-  group: promotion.jaredpricedev.io
+  group: fluxpromotion.io
   names:
     kind: Promotion
     listKind: PromotionList

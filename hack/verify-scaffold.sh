@@ -6,10 +6,10 @@ scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 cp -R api charts cmd config hack internal go.mod go.sum Makefile PROJECT "$scratch/"
 cd "$scratch"
-kubebuilder create api --group promotion --version v1alpha1 --kind ScaffoldCheck \
+kubebuilder create api --version v1alpha1 --kind ScaffoldCheck \
     --resource=true --controller=true --make=false
 make generate manifests
 go build -buildvcs=false ./...
 go test -buildvcs=false -run '^$' ./...
 "$KUSTOMIZE" build config/default > install.yaml
-grep -q 'name: scaffoldchecks.promotion.jaredpricedev.io' install.yaml
+grep -q 'name: scaffoldchecks.fluxpromotion.io' install.yaml

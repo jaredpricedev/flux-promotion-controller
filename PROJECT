@@ -3,7 +3,7 @@
 # and allow the plugins properly work.
 # More info: https://book.kubebuilder.io/reference/project-config.html
 cliVersion: 4.16.0
-domain: jaredpricedev.io
+domain: fluxpromotion.io
 layout:
 - go.kubebuilder.io/v4
 namespaced: true
@@ -14,16 +14,14 @@ resources:
     crdVersion: v1
     namespaced: true
   controller: true
-  domain: jaredpricedev.io
-  group: promotion
+  domain: fluxpromotion.io
   kind: PromotionPolicy
   path: github.com/jaredpricedev/flux-promotion-controller/api/v1alpha1
   version: v1alpha1
 - api:
     crdVersion: v1
     namespaced: true
-  domain: jaredpricedev.io
-  group: promotion
+  domain: fluxpromotion.io
   kind: Promotion
   path: github.com/jaredpricedev/flux-promotion-controller/api/v1alpha1
   version: v1alpha1

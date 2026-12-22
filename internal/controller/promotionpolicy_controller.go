@@ -20,7 +20,14 @@ import (
 	api "github.com/jaredpricedev/flux-promotion-controller/api/v1alpha1"
 )
 
-const poll = 15 * time.Second
+const (
+	poll = 15 * time.Second
+	// The longest time between samples that still counts as continuous.
+	maxGap = 3 * poll
+	// A failed read may already have cost the client timeout. Retry it soon
+	// enough for the next sample to land inside maxGap.
+	retry = 5 * time.Second
+)
 
 type PromotionPolicyReconciler struct {
 	// Direct readers avoid using a stale informer snapshot for write decisions.
@@ -40,9 +47,9 @@ func (r *PromotionPolicyReconciler) SetupWithManager(mgr ctrl.Manager) error {
 
 // The baseline role intentionally grants no OCI patches. Grant patch by name only
 // for explicitly enrolled targets, and HelmRelease reads in inventory namespaces.
-// +kubebuilder:rbac:namespace=flux-promotion-controller-system,groups=promotion.jaredpricedev.io,resources=promotionpolicies,verbs=get;list;watch
-// +kubebuilder:rbac:namespace=flux-promotion-controller-system,groups=promotion.jaredpricedev.io,resources=promotions,verbs=create;get
-// +kubebuilder:rbac:namespace=flux-promotion-controller-system,groups=promotion.jaredpricedev.io,resources=promotionpolicies/status;promotions/status,verbs=update
+// +kubebuilder:rbac:namespace=flux-promotion-controller-system,groups=fluxpromotion.io,resources=promotionpolicies,verbs=get;list;watch
+// +kubebuilder:rbac:namespace=flux-promotion-controller-system,groups=fluxpromotion.io,resources=promotions,verbs=create;get
+// +kubebuilder:rbac:namespace=flux-promotion-controller-system,groups=fluxpromotion.io,resources=promotionpolicies/status;promotions/status,verbs=update
 // +kubebuilder:rbac:namespace=flux-promotion-controller-system,groups=source.toolkit.fluxcd.io,resources=ocirepositories,verbs=get
 // +kubebuilder:rbac:namespace=flux-promotion-controller-system,groups=kustomize.toolkit.fluxcd.io,resources=kustomizations,verbs=get
 // +kubebuilder:rbac:namespace=flux-promotion-controller-system,groups=helm.toolkit.fluxcd.io,resources=helmreleases,verbs=get
@@ -60,10 +67,16 @@ func (r *PromotionPolicyReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	before := p.DeepCopy()
 	now := metav1.NewTime(r.Now().UTC().Truncate(time.Second))
 	phase, message, err := r.step(ctx, p, now)
+	// A failed read keeps the soak while a prompt retry can still continue it.
+	missed := errors.As(err, new(unobserved))
+	if missed {
+		err = nil
+	}
+	resumable := missed && p.Status.HealthySince != nil && recent(p.Status.LastCheck, now)
 	if err != nil {
 		phase, message = "Error", err.Error()
 	}
-	if phase != "Soaking" && phase != "Prepared" && phase != "Observing" && phase != "AwaitingApproval" {
+	if !resumable && phase != "Soaking" && phase != "Prepared" && phase != "Observing" && phase != "AwaitingApproval" {
 		p.Status.HealthySince = nil
 		p.Status.LastCheck = nil
 		p.Status.SoakKey = ""
@@ -95,10 +108,20 @@ func (r *PromotionPolicyReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	if phase == "Prepared" || phase == "RollingBack" {
 		return ctrl.Result{RequeueAfter: time.Second}, nil
 	}
+	if resumable {
+		return ctrl.Result{RequeueAfter: retry}, nil
+	}
 	return ctrl.Result{RequeueAfter: poll}, nil
 }
 
-func hold(e error) (string, string, error)    { return "Waiting", e.Error(), nil }
+// hold reports a gate that has not passed. A failed read keeps its marker so
+// the caller can tell "could not look" from "looked and it was unhealthy".
+func hold(e error) (string, string, error) {
+	if errors.As(e, new(unobserved)) {
+		return "Waiting", e.Error(), e
+	}
+	return "Waiting", e.Error(), nil
+}
 func failure(e error) (string, string, error) { return "", "", e }
 
 func (r *PromotionPolicyReconciler) step(ctx context.Context, p *api.PromotionPolicy, now metav1.Time) (string, string, error) {
@@ -118,7 +141,15 @@ func (r *PromotionPolicyReconciler) step(ctx context.Context, p *api.PromotionPo
 	// tag and of the backup cluster. A third build must never redirect rollback.
 	if s.ActivePromotion != "" {
 		run := new(api.Promotion)
-		if err := r.Local.Get(ctx, client.ObjectKey{Namespace: p.Namespace, Name: s.ActivePromotion}, run); err != nil {
+		err := r.Local.Get(ctx, client.ObjectKey{Namespace: p.Namespace, Name: s.ActivePromotion}, run)
+		if apierrors.IsNotFound(err) {
+			// Without the record there is no rollback digest to act on. Release
+			// the policy so it reports the live pin instead of failing forever.
+			name := s.ActivePromotion
+			s.ActivePromotion = ""
+			return "Failed", "promotion record " + name + " was deleted; verification abandoned, inspect the live digest", nil
+		}
+		if err != nil {
 			return failure(err)
 		}
 		if !metav1.IsControlledBy(run, p) || run.Spec.Target != p.Name || run.Spec.TargetUID != o.UID || run.DeletionTimestamp != nil {
@@ -243,9 +274,13 @@ func liveHealthy(ctx context.Context, c client.Reader, o *source.OCIRepository, 
 	return consumers(ctx, c, o, names)
 }
 
+func recent(last *metav1.Time, now metav1.Time) bool {
+	return last != nil && !now.Before(last) && now.Sub(last.Time) <= maxGap
+}
+
 // Never credit a long monitoring outage as healthy time.
 func continuous(since, last **metav1.Time, now metav1.Time, period time.Duration) bool {
-	if *since == nil || *last == nil || now.Before(*last) || now.Sub((*last).Time) > 3*poll {
+	if *since == nil || !recent(*last, now) {
 		*since = now.DeepCopy()
 	}
 	*last = now.DeepCopy()

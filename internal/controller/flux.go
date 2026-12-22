@@ -12,6 +12,7 @@ import (
 	helm "github.com/fluxcd/helm-controller/api/v2"
 	kust "github.com/fluxcd/kustomize-controller/api/v1"
 	source "github.com/fluxcd/source-controller/api/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -31,10 +32,24 @@ var (
 	gitRevision   = regexp.MustCompile(`^(?:[^@[:space:]]+@)?(?:sha1:[a-f0-9]{40}|sha256:[a-f0-9]{64}|[a-f0-9]{40}|[a-f0-9]{64})$`)
 )
 
+// A failed read says nothing about health. Unlike an unhealthy observation it
+// must not discard accumulated healthy time; the sampling gap limit bounds it.
+type unobserved struct{ error }
+
+func (u unobserved) Unwrap() error { return u.error }
+
+// A missing object is an observation. Any other read failure is not.
+func observed(err error) error {
+	if err == nil || apierrors.IsNotFound(err) {
+		return err
+	}
+	return unobserved{err}
+}
+
 func repo(ctx context.Context, c client.Reader, ns, name string) (*source.OCIRepository, error) {
 	o := new(source.OCIRepository)
 	if err := c.Get(ctx, client.ObjectKey{Namespace: ns, Name: name}, o); err != nil {
-		return nil, fmt.Errorf("read OCIRepository %s: %w", name, err)
+		return nil, observed(fmt.Errorf("read OCIRepository %s: %w", name, err))
 	}
 	return o, nil
 }
@@ -92,7 +107,7 @@ func validateTarget(o *source.OCIRepository) error {
 func readConsumer(ctx context.Context, c client.Reader, key client.ObjectKey, revision string) (*kust.Kustomization, error) {
 	k := new(kust.Kustomization)
 	if err := c.Get(ctx, key, k); err != nil {
-		return nil, err
+		return nil, observed(err)
 	}
 	cond := meta.FindStatusCondition(k.Status.Conditions, "Ready")
 	if k.DeletionTimestamp != nil || k.Spec.Suspend || k.Status.LastAppliedRevision != revision ||
@@ -103,12 +118,12 @@ func readConsumer(ctx context.Context, c client.Reader, key client.ObjectKey, re
 	}
 	select {
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, unobserved{ctx.Err()}
 	case <-time.After(time.Second):
 	}
 	fresh := new(kust.Kustomization)
 	if err := c.Get(ctx, key, fresh); err != nil {
-		return nil, err
+		return nil, observed(err)
 	}
 	if fresh.UID != k.UID || fresh.Generation != k.Generation {
 		return nil, fmt.Errorf("Kustomization %s changed during drift check", key)
@@ -153,7 +168,7 @@ func consumers(ctx context.Context, c client.Reader, o *source.OCIRepository, na
 			hr := new(helm.HelmRelease)
 			key := client.ObjectKey{Namespace: parts[0], Name: parts[1]}
 			if err := c.Get(ctx, key, hr); err != nil {
-				return err
+				return observed(err)
 			}
 			if hr.Spec.Suspend || !ready(hr, hr.Status.ObservedGeneration, hr.Status.Conditions) {
 				return fmt.Errorf("waiting for HelmRelease %s", key)

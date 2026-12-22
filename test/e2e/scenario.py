@@ -207,7 +207,7 @@ def repository(name, tag, digest=None, chart=False):
         "source.toolkit.fluxcd.io/v1",
         name,
         spec,
-        anno={"promotion.jaredpricedev.io/managed": "true"} if digest else None,
+        anno={"fluxpromotion.io/managed": "true"} if digest else None,
     )
 
 
@@ -271,7 +271,7 @@ def bootstrap(mode="Automatic"):
         policies.append(
             resource(
                 "PromotionPolicy",
-                "promotion.jaredpricedev.io/v1alpha1",
+                "fluxpromotion.io/v1alpha1",
                 name(2, site),
                 spec,
             )

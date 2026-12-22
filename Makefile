@@ -21,6 +21,7 @@ help: ## List targets.
 
 manifests: controller-gen ## Generate the namespaced manager role and both sets of CRDs.
 	$(CONTROLLER_GEN) rbac:roleName=manager-role crd webhook paths="./..." output:crd:artifacts:config=config/crd/bases
+	rm -rf $(CHART)/crds && mkdir -p $(CHART)/crds
 	cp config/crd/bases/*.yaml $(CHART)/crds/
 
 generate: controller-gen ## Generate DeepCopy implementations.
