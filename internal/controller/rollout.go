@@ -92,8 +92,10 @@ func (r *PromotionPolicyReconciler) advance(ctx context.Context, p *api.Promotio
 	}
 	reason := "waiting for continuous target health"
 	err := liveHealthy(ctx, r.Local, o, spec.TargetKustomizations, expected)
-	if errors.As(err, new(unobserved)) {
-		// Could not look. Neither credit nor discard healthy time.
+	late := now.Sub(s.StartedAt.Time) >= spec.Timeout.Duration
+	// Could not look. Neither credit nor discard healthy time. A target that
+	// stays unreadable past the deadline is unverified, so it still times out.
+	if errors.As(err, new(unobserved)) && (!late || recent(s.LastCheck, now)) {
 		return finish(s.Phase, err.Error())
 	}
 	if err != nil {
@@ -109,7 +111,7 @@ func (r *PromotionPolicyReconciler) advance(ctx context.Context, p *api.Promotio
 	// The deadline applies to an unhealthy target. A target that is healthy
 	// when it passes, for example after a controller outage, may finish its
 	// healthy period; the first failed check after the deadline ends it.
-	if err != nil && now.Sub(s.StartedAt.Time) >= spec.Timeout.Duration {
+	if err != nil && late {
 		if restoring {
 			return finish("Failed", "rollback verification timed out: "+reason)
 		}

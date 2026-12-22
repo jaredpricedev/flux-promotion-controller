@@ -20,7 +20,14 @@ import (
 	api "github.com/jaredpricedev/flux-promotion-controller/api/v1alpha1"
 )
 
-const poll = 15 * time.Second
+const (
+	poll = 15 * time.Second
+	// The longest time between samples that still counts as continuous.
+	maxGap = 3 * poll
+	// A failed read may already have cost the client timeout. Retry it soon
+	// enough for the next sample to land inside maxGap.
+	retry = 5 * time.Second
+)
 
 type PromotionPolicyReconciler struct {
 	// Direct readers avoid using a stale informer snapshot for write decisions.
@@ -60,15 +67,16 @@ func (r *PromotionPolicyReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	before := p.DeepCopy()
 	now := metav1.NewTime(r.Now().UTC().Truncate(time.Second))
 	phase, message, err := r.step(ctx, p, now)
-	// A read that failed is retried on the next poll with the soak intact.
+	// A failed read keeps the soak while a prompt retry can still continue it.
 	missed := errors.As(err, new(unobserved))
 	if missed {
 		err = nil
 	}
+	resumable := missed && p.Status.HealthySince != nil && recent(p.Status.LastCheck, now)
 	if err != nil {
 		phase, message = "Error", err.Error()
 	}
-	if !missed && phase != "Soaking" && phase != "Prepared" && phase != "Observing" && phase != "AwaitingApproval" {
+	if !resumable && phase != "Soaking" && phase != "Prepared" && phase != "Observing" && phase != "AwaitingApproval" {
 		p.Status.HealthySince = nil
 		p.Status.LastCheck = nil
 		p.Status.SoakKey = ""
@@ -99,6 +107,9 @@ func (r *PromotionPolicyReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	}
 	if phase == "Prepared" || phase == "RollingBack" {
 		return ctrl.Result{RequeueAfter: time.Second}, nil
+	}
+	if resumable {
+		return ctrl.Result{RequeueAfter: retry}, nil
 	}
 	return ctrl.Result{RequeueAfter: poll}, nil
 }
@@ -263,9 +274,13 @@ func liveHealthy(ctx context.Context, c client.Reader, o *source.OCIRepository, 
 	return consumers(ctx, c, o, names)
 }
 
+func recent(last *metav1.Time, now metav1.Time) bool {
+	return last != nil && !now.Before(last) && now.Sub(last.Time) <= maxGap
+}
+
 // Never credit a long monitoring outage as healthy time.
 func continuous(since, last **metav1.Time, now metav1.Time, period time.Duration) bool {
-	if *since == nil || *last == nil || now.Before(*last) || now.Sub((*last).Time) > 3*poll {
+	if *since == nil || !recent(*last, now) {
 		*since = now.DeepCopy()
 	}
 	*last = now.DeepCopy()

@@ -53,7 +53,7 @@ A promotion goes through these gates in order:
 3. **Authorize.** `Observe` stops here and reports. `Manual` waits for `approvedDigest`. `Automatic` continues.
 4. **Record.** The controller creates an immutable `Promotion` holding the new digest and the digest to roll back to.
 5. **Pin.** It patches the live source, guarded by the object's UID, resource version and previous digest.
-6. **Verify.** The target consumers must stay healthy for `healthyFor` within `timeout`. Otherwise the controller restores the previous digest and verifies that instead. A target that is healthy when the deadline passes, such as after a controller outage, is allowed to finish its `healthyFor` period; the first unhealthy sample after the deadline starts the rollback.
+6. **Verify.** The target consumers must stay healthy for `healthyFor` within `timeout`. Otherwise the controller restores the previous digest and verifies that instead. A target that is healthy when the deadline passes, such as after a controller outage, is allowed to finish its `healthyFor` period; the first unhealthy sample after the deadline starts the rollback. A target the controller cannot read is treated as unhealthy once the deadline has passed and its last good sample is more than 45 seconds old.
 
 Flux reports the upstream manifest digest in [`status.artifact.revision`](https://fluxcd.io/flux/components/source/ocirepositories/#artifact). The controller pins that digest, so the pin stays correct if CI moves the tag again. (`status.artifact.digest` is a hash of Flux's local archive and is not used.)
 
@@ -248,7 +248,7 @@ While a promotion is active, the policy shows the promotion's phase.
 
 ## Limitations
 
-- Health means Flux conditions, sampled every 15 seconds. There are no pod probes or metric checks. An unhealthy sample or a changed artifact pair restarts the soak. A read that fails (for example, the source cluster is briefly unreachable) is retried and keeps the soak, as long as samples resume within 45 seconds.
+- Health means Flux conditions, sampled every 15 seconds. There are no pod probes or metric checks. An unhealthy sample or a changed artifact pair restarts the soak. A read that fails (for example, the source cluster is briefly unreachable) is retried after 5 seconds and keeps the soak, as long as the next good sample arrives within 45 seconds of the last one.
 - A digest is attempted once per policy. This also applies to a digest that was promoted successfully earlier, so moving the tags back to an older pair does not promote it; delete the old `Promotion` or pin it by hand.
 - One source cluster and one target cluster per installation, and one namespace per installation.
 - The controller does not discover applications, follow nested Kustomizations, enforce freeze windows or open pull requests.
